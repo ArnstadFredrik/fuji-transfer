@@ -312,6 +312,12 @@ impl Camera {
             self.state_battery(&mut out, "DF00=2 (FULL_ACCESS)", || {
                 sys::ptp_set_prop_value16(self.r, 0xdf00, 2)
             });
+            // 6) Gammel protokoll: «View & obtain images» ↔ DF01=2
+            //    (VIEW_ALL_IMGS). X-T1 (remote_version 0x20001) skal iflg.
+            //    Fudge-writeupen bruke standard PTP uten remote-modus.
+            self.state_battery(&mut out, "DF01=2 (VIEW_ALL_IMGS, gammel flyt)", || {
+                sys::ptp_set_prop_value16(self.r, 0xdf01, 2)
+            });
         }
         out
     }

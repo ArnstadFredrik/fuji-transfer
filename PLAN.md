@@ -87,7 +87,7 @@ Men «import-appen» i Fredriks arbeidsflyt er **[bilde-inject](https://github.c
 
 - **M0 — repo + scaffold** ✅ 2026-12-27: repo, plan, submodule-grunnmur.
 - **M1 — protokoll-spike** ✅ 2026-12-27 (verdict: **VALIDERT**, se [docs/verdict-m1.md](docs/verdict-m1.md)): Rust-FFI mot libfuji, CLI (`fujicli`): connect → list → thumbnails → download av JPEG+RAF mot vcam i container — alt fungerer uten hardware.
-- **M2 — hardware-validering:** Fredrik kjører CLI mot ekte X-T1 fra Mac-en; lander menyflyt, OK-trykk, kamera-state, hastighet. Avgjør om libfuji-strategien holder.
+- **M2 — hardware-validering** ✅ 2026-12-27 (verdict: **FUNGERER**, se [docs/verdict-m2.md](docs/verdict-m2.md)): ekte X-T1 over PC AutoSave — registrering, connect-datagram, PTP-listing og byte-nøyaktig nedlasting av 6 × RAF (~1,7 MB/s). AP-flyten («WIRELESS TRANSFER») dokumentert som utgat på fw 5.40.
 - **M3 — GUI (Tauri + SvelteKit):** tilkoblingsskjerm → galleri med thumbnails → velg/«hent alt nye» → nedlasting med progress og avbryt. Overføringshistorikk for «nye».
 - **M4 — bilde-inject-integrasjon:** bakgrunnssync av nedlastede filer til bilde-inject (stage → fullfør) når nettverket tillater det; overføringskø med retry.
 - **M5 — polering:** settings (destinasjonsmappe, bilde-inject-URL, prosjektnavn), WiFi auto-join (CoreWLAN) med manuell fallback, feilhåndtering/gjenopptak.

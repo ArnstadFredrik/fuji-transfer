@@ -12,7 +12,9 @@ use std::ptr;
 use fuji_sys as sys;
 
 pub mod sync;
-pub use sync::{push_to_inject, run_autosave_sync, today_date, SyncConfig, SyncEvent, SyncResult};
+pub use sync::{
+    list_projects, push_to_inject, run_autosave_sync, today_date, SyncConfig, SyncEvent, SyncResult,
+};
 
 /// Sett avbruddsflagget — avbryter pågående synk/oppsett/nedlasting.
 pub fn cancel_sync() {

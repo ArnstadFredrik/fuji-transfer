@@ -213,9 +213,7 @@ fn list_projects(app: AppHandle, dir: String) -> Result<Vec<ProjectInfo>, String
             files,
             bytes,
             pushed_at: entry.and_then(|e| e["at"].as_u64()),
-            pushed_count: entry
-                .and_then(|e| e["pushed"].as_u64())
-                .map(|n| n as usize),
+            pushed_count: entry.and_then(|e| e["pushed"].as_u64()).map(|n| n as usize),
         });
     }
     Ok(out)

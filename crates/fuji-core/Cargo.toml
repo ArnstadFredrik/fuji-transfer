@@ -1,0 +1,9 @@
+[package]
+name = "fuji-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Trygt Rust-lag over libfuji: tilkobling, galleri-listing, thumbnails og filnedlasting over Fujis WiFi-protokoll."
+
+[dependencies]
+fuji-sys = { path = "../fuji-sys" }

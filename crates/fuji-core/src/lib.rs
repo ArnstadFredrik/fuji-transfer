@@ -1,0 +1,310 @@
+//! Trygt lag over libfuji (C): koble til X-T1 over WiFi, liste bilder,
+//! hente thumbnails og laste ned filer.
+//!
+//! Alle kall mot C er blokkerende og må skje på én tråd per `Camera`.
+//! Avbrudd gjøres med [`Camera::cancel`], som libfuji sjekker i
+//! nedlastings- og oppsettsløkkene via shim-hookene.
+
+use std::ffi::{CStr, CString};
+use std::path::Path;
+use std::ptr;
+
+use fuji_sys as sys;
+
+#[derive(Debug)]
+pub enum Error {
+    /// C-siden returnerte ikke-null (ptp/libfuji-returkode)
+    Ptp(i32),
+    /// Kameraet svarte med en PTP-feilkode (sjekket return-kode)
+    PtpCheck(u32),
+    Io(std::io::Error),
+    /// Tom/ugyldig respons der vi forventet data
+    InvalidResponse(&'static str),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Ptp(rc) => write!(f, "PTP-feil (returkode {rc})"),
+            Error::PtpCheck(code) => write!(f, "Kameraet svarte med PTP-feilkode {code:#x}"),
+            Error::Io(e) => write!(f, "I/O-feil: {e}"),
+            Error::InvalidResponse(m) => write!(f, "Ugyldig respons: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+fn rc(res: i32) -> Result<(), Error> {
+    if res == 0 {
+        Ok(())
+    } else if res == sys::PTP_CHECK_CODE {
+        // Returkoden ligger i runtime — leses av kalleren ved behov
+        Err(Error::Ptp(sys::PTP_CHECK_CODE))
+    } else {
+        Err(Error::Ptp(res))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FileInfo {
+    pub handle: u32,
+    pub filename: String,
+    /// stor filstørrelse i bytes (PTP compressed_size)
+    pub size: u64,
+    /// PTP-objektformat (0x3801 = EXIF/JPEG, 0xb002 = Fuji RAW o.l.)
+    pub object_format: u16,
+    pub date_created: String,
+    pub date_modified: String,
+}
+
+impl FileInfo {
+    pub fn is_raw(&self) -> bool {
+        self.filename.to_ascii_uppercase().ends_with(".RAF")
+    }
+    pub fn is_jpeg(&self) -> bool {
+        let n = self.filename.to_ascii_uppercase();
+        n.ends_with(".JPG") || n.ends_with(".JPEG")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraState {
+    /// Kameraet har en kø med valgte bilder (objekt 1 byttes ut etter hver nedlasting)
+    MultipleTransfer,
+    /// Hele kortet er tilgjengelig for browsing
+    FullAccess,
+    Other(i32),
+}
+
+impl From<i32> for CameraState {
+    fn from(v: i32) -> Self {
+        match v {
+            sys::FUJI_MULTIPLE_TRANSFER => CameraState::MultipleTransfer,
+            sys::FUJI_FULL_ACCESS => CameraState::FullAccess,
+            other => CameraState::Other(other),
+        }
+    }
+}
+
+/// Tilkobling til et kamera på `192.168.0.1` (kameraets WiFi-AP).
+pub struct Camera {
+    r: *mut sys::PtpRuntime,
+}
+
+// PtpRuntime er kun berørt via én &mut Camera om gangen (libfuji har en
+// intern mutex, men vi serialiserer uansett på vår side).
+unsafe impl Send for Camera {}
+
+impl Camera {
+    /// Koble til og konfigurer bildegalleriet («WIRELESS TRANSFER»-modus).
+    ///
+    /// OBS: kameraet viser klientnavnet sitt på skjermen — brukeren må
+    /// trykke OK på kameraet mens dette kaller blokkerer.
+    pub fn connect(ip: &str, client_name: &str) -> Result<Self, Error> {
+        unsafe {
+            let r = sys::ptp_new(sys::PTP_IP_USB);
+            if r.is_null() {
+                return Err(Error::InvalidResponse("ptp_new ga null"));
+            }
+            sys::shim_priv_set_transport(r, sys::FUJI_FEATURE_WIRELESS_COMM);
+            let ip_c = CString::new(ip).map_err(|_| Error::InvalidResponse("ugyldig ip"))?;
+            sys::shim_priv_set_ip(r, ip_c.as_ptr());
+
+            if let Err(e) = rc(sys::ptpip_connect(r, ip_c.as_ptr(), sys::FUJI_CMD_IP_PORT, 0)) {
+                return Err(e);
+            }
+            sys::fuji_reset_ptp(r);
+
+            let name_c =
+                CString::new(client_name).map_err(|_| Error::InvalidResponse("ugyldig navn"))?;
+            if let Err(e) = rc(sys::fuji_setup(r, name_c.as_ptr())) {
+                return Err(e);
+            }
+            Ok(Camera { r })
+        }
+    }
+
+    /// Kameranavn rapportert under handshaken («X-T1-XXXX» o.l.)
+    pub fn camera_name(&self) -> String {
+        unsafe {
+            let p = sys::shim_last_cam_name();
+            if p.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(p).to_string_lossy().into_owned()
+            }
+        }
+    }
+
+    pub fn camera_state(&self) -> CameraState {
+        CameraState::from(unsafe { sys::shim_priv_camera_state(self.r) })
+    }
+
+    /// Antall objekter i galleriet (-1 i MultipleTransfer-modus, 0 ved tom kort)
+    pub fn num_objects(&self) -> i32 {
+        unsafe { sys::shim_priv_num_objects(self.r) }
+    }
+
+    /// Rå JSON-oppsummering av PTP DeviceInfo (debug/CLI)
+    pub fn device_info_json(&self) -> String {
+        let mut buf = vec![0u8; 8192];
+        unsafe {
+            sys::shim_camera_json(
+                self.r,
+                buf.as_mut_ptr() as *mut std::ffi::c_char,
+                buf.len() as u32,
+            );
+        }
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        String::from_utf8_lossy(&buf[..end]).into_owned()
+    }
+
+    /// Liste alle objekter kameraet eksponerer i gjeldende modus.
+    pub fn list_files(&self) -> Result<Vec<FileInfo>, Error> {
+        unsafe {
+            let mut a: *mut sys::PtpArray = ptr::null_mut();
+            rc(sys::ptp_fuji_get_object_handles(self.r, &mut a))?;
+            if a.is_null() {
+                return Err(Error::InvalidResponse("null-handleliste"));
+            }
+
+            let len = sys::shim_array_len(a);
+            let mut out = Vec::with_capacity(len.max(0) as usize);
+            let oi = sys::shim_oi_new();
+            for i in 0..len {
+                let handle = sys::shim_array_get(a, i);
+                let oi_rc = sys::ptp_get_object_info(self.r, handle as i32, oi);
+                if oi_rc == sys::PTP_CHECK_CODE {
+                    // Objektet lot seg ikke lese — hopp over, prøv resten
+                    continue;
+                }
+                rc(oi_rc)?;
+                out.push(FileInfo {
+                    handle,
+                    filename: cstr(sys::shim_oi_filename(oi)),
+                    size: sys::shim_oi_size(oi) as u64,
+                    object_format: sys::shim_oi_format(oi) as u16,
+                    date_created: cstr(sys::shim_oi_date_created(oi)),
+                    date_modified: cstr(sys::shim_oi_date_modified(oi)),
+                });
+            }
+            sys::shim_oi_free(oi);
+            sys::shim_array_free(a);
+            Ok(out)
+        }
+    }
+
+    /// JPEG-thumbnail for et objekt.
+    pub fn thumbnail(&self, handle: u32) -> Result<Vec<u8>, Error> {
+        unsafe {
+            let mut offset: std::ffi::c_uint = 0;
+            let mut length: std::ffi::c_uint = 0;
+            let res = sys::fuji_get_thumb(self.r, handle as i32, &mut offset, &mut length);
+            if res == sys::PTP_CHECK_CODE {
+                return Err(Error::PtpCheck(sys::ptp_get_return_code(self.r)));
+            }
+            rc(res)?;
+            if length == 0 {
+                return Err(Error::InvalidResponse("thumbnail var tom"));
+            }
+            let mut out = vec![0u8; length as usize];
+            sys::shim_payload_copy(self.r, out.as_mut_ptr(), length);
+            Ok(out)
+        }
+    }
+
+    /// Last ned en fil. `progress` kalles per chunk med (overført, totalt).
+    pub fn download<F: FnMut(u64, u64)>(
+        &mut self,
+        handle: u32,
+        out_path: &Path,
+        mut progress: F,
+    ) -> Result<(), Error> {
+        let file = std::fs::File::create(out_path)?;
+        let mut ctx = DownloadCtx {
+            file,
+            progress: &mut progress,
+            io_err: None,
+        };
+
+        unsafe {
+            let arg = &mut ctx as *mut DownloadCtx as *mut std::ffi::c_void;
+            let cb: sys::FujiDownloadCallback = Some(download_cb);
+            let res = sys::fuji_download_file(self.r, handle as i32, cb, arg);
+            if let Some(io) = ctx.io_err.take() {
+                return Err(Error::Io(io));
+            }
+            if res == sys::PTP_CHECK_CODE {
+                return Err(Error::PtpCheck(sys::ptp_get_return_code(self.r)));
+            }
+            rc(res)?;
+        }
+        Ok(())
+    }
+
+    /// Sett avbruddsflagget — libfuji aborterer nedlasting/oppsett.
+    pub fn cancel(&self) {
+        unsafe { sys::shim_set_cancel(1) }
+    }
+
+    pub fn reset_cancel(&self) {
+        unsafe { sys::shim_set_cancel(0) }
+    }
+}
+
+impl Drop for Camera {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = sys::ptp_close_session(self.r);
+            sys::ptpip_device_close(self.r);
+        }
+    }
+}
+
+struct DownloadCtx<'a> {
+    file: std::fs::File,
+    progress: &'a mut dyn FnMut(u64, u64),
+    io_err: Option<std::io::Error>,
+}
+
+unsafe extern "C" fn download_cb(
+    arg: *mut std::ffi::c_void,
+    buf: *mut std::ffi::c_void,
+    len: std::ffi::c_uint,
+    offset: std::ffi::c_uint,
+    total: std::ffi::c_uint,
+) -> std::ffi::c_int {
+    use std::io::{Seek, SeekFrom, Write};
+    let ctx = &mut *(arg as *mut DownloadCtx);
+    let slice = std::slice::from_raw_parts(buf as *const u8, len as usize);
+    let res = (|| -> std::io::Result<()> {
+        ctx.file.seek(SeekFrom::Start(offset as u64))?;
+        ctx.file.write_all(slice)?;
+        Ok(())
+    })();
+    match res {
+        Ok(()) => {
+            (ctx.progress)(offset as u64 + len as u64, total as u64);
+            0
+        }
+        Err(e) => {
+            ctx.io_err = Some(e);
+            1
+        }
+    }
+}
+
+unsafe fn cstr(p: *const std::ffi::c_char) -> String {
+    if p.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(p).to_string_lossy().into_owned()
+    }
+}

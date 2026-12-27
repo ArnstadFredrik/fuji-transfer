@@ -1,0 +1,13 @@
+[package]
+name = "fujicli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI for å teste protokollflyten mot vcam og ekte X-T1 (M1/M2-verktøy)."
+
+[[bin]]
+name = "fujicli"
+path = "src/main.rs"
+
+[dependencies]
+fuji-core = { path = "../fuji-core" }

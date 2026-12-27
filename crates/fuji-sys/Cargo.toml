@@ -1,0 +1,9 @@
+[package]
+name = "fuji-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rust FFI mot libfuji (C) — bygger libfuji + libpict + fp statisk via cc og eksponerer en smal, layout-sikker binding."
+
+[build-dependencies]
+cc = "1"

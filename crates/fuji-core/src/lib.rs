@@ -158,17 +158,25 @@ impl Camera {
 
             let name_c =
                 CString::new(client_name).map_err(|_| Error::InvalidResponse("ugyldig navn"))?;
-            let mut info: sys::DiscoverInfo = std::mem::zeroed();
-            let drc = sys::fuji_discover_thread(r, &mut info, name_c.as_ptr());
 
-            match drc {
-                sys::FUJI_D_GO_PTP | sys::FUJI_D_REGISTERED => {}
-                sys::FUJI_D_CANCELED => return Err(Error::Cancelled),
-                other => return Err(Error::Ptp(other)),
-            }
-
-            // Kameraet har gitt oss IP + port — koble PTP og kjør oppsett.
-            sys::shim_priv_set_transport(r, sys::FUJI_FEATURE_AUTOSAVE);
+            // Første gjennomløp er ofte REGISTER (parkobling); selve
+            // overføringen starter når kameraet sender CONNECT-datagrammet
+            // (51541) etter at brukeren har bekreftet på kameraet.
+            let info = loop {
+                let mut info: sys::DiscoverInfo = std::mem::zeroed();
+                let drc = sys::fuji_discover_thread(r, &mut info, name_c.as_ptr());
+                match drc {
+                    sys::FUJI_D_GO_PTP => break info,
+                    sys::FUJI_D_REGISTERED => {
+                        // Parkobling ferdig — kameraet venter nå på at
+                        // brukeren starter overføringen på kameraskjermen.
+                        eprintln!("Kameraet er registrert — velg overføring på kameraet …");
+                        continue;
+                    }
+                    sys::FUJI_D_CANCELED => return Err(Error::Cancelled),
+                    other => return Err(Error::Ptp(other)),
+                }
+            };
             let ip = info.camera_ip_str();
             let ip_c =
                 CString::new(ip.clone()).map_err(|_| Error::InvalidResponse("ugyldig ip"))?;

@@ -20,6 +20,8 @@ pub enum Error {
     Io(std::io::Error),
     /// Tom/ugyldig respons der vi forventet data
     InvalidResponse(&'static str),
+    /// Avbrutt
+    Cancelled,
 }
 
 impl std::fmt::Display for Error {
@@ -29,6 +31,7 @@ impl std::fmt::Display for Error {
             Error::PtpCheck(code) => write!(f, "Kameraet svarte med PTP-feilkode {code:#x}"),
             Error::Io(e) => write!(f, "I/O-feil: {e}"),
             Error::InvalidResponse(m) => write!(f, "Ugyldig respons: {m}"),
+            Error::Cancelled => write!(f, "Avbrutt"),
         }
     }
 }
@@ -133,6 +136,52 @@ impl Camera {
 
             let name_c =
                 CString::new(client_name).map_err(|_| Error::InvalidResponse("ugyldig navn"))?;
+            if let Err(e) = rc(sys::fuji_setup(r, name_c.as_ptr())) {
+                return Err(e);
+            }
+            Ok(Camera { r })
+        }
+    }
+
+    /// Vent på at kameraet kobler til via PC AutoSave (SSDP på hjemmenettet).
+    ///
+    /// Kameraet må være konfigurert for samme nettverk som Mac-en
+    /// (meny: PC AUTO SAVE SETTING), og brukeren velger «PC AUTO SAVE»
+    /// på kameraet. Blokkerer til kameraet dukker opp; avbryt med
+    /// [`Camera::cancel`] fra en annen tråd.
+    pub fn wait_autosave(client_name: &str) -> Result<Self, Error> {
+        unsafe {
+            let r = sys::fuji_ptp_new(sys::PTP_IP_USB);
+            if r.is_null() {
+                return Err(Error::InvalidResponse("ptp_new ga null"));
+            }
+
+            let name_c =
+                CString::new(client_name).map_err(|_| Error::InvalidResponse("ugyldig navn"))?;
+            let mut info: sys::DiscoverInfo = std::mem::zeroed();
+            let drc = sys::fuji_discover_thread(r, &mut info, name_c.as_ptr());
+
+            match drc {
+                sys::FUJI_D_GO_PTP | sys::FUJI_D_REGISTERED => {}
+                sys::FUJI_D_CANCELED => return Err(Error::Cancelled),
+                other => return Err(Error::Ptp(other)),
+            }
+
+            // Kameraet har gitt oss IP + port — koble PTP og kjør oppsett.
+            sys::shim_priv_set_transport(r, sys::FUJI_FEATURE_AUTOSAVE);
+            let ip = info.camera_ip_str();
+            let ip_c =
+                CString::new(ip.clone()).map_err(|_| Error::InvalidResponse("ugyldig ip"))?;
+            sys::shim_priv_set_ip(r, ip_c.as_ptr());
+            let port = if info.camera_port > 0 {
+                info.camera_port
+            } else {
+                sys::FUJI_CMD_IP_PORT
+            };
+
+            if let Err(e) = rc(sys::ptpip_connect(r, ip_c.as_ptr(), port, 0)) {
+                return Err(e);
+            }
             if let Err(e) = rc(sys::fuji_setup(r, name_c.as_ptr())) {
                 return Err(e);
             }

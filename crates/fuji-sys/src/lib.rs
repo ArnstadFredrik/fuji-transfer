@@ -94,6 +94,52 @@ extern "C" {
         arg: *mut c_void,
     ) -> c_int;
     pub fn ptp_fuji_get_object_handles(r: *mut PtpRuntime, a: *mut *mut PtpArray) -> c_int;
+    pub fn fuji_discover_thread(
+        r: *mut PtpRuntime,
+        info: *mut DiscoverInfo,
+        client_name: *const c_char,
+    ) -> c_int;
+}
+
+/// enum DiscoverRet (fuji.h)
+pub const FUJI_D_REGISTERED: c_int = 1;
+pub const FUJI_D_GO_PTP: c_int = 2;
+pub const FUJI_D_CANCELED: c_int = 3;
+pub const FUJI_D_IO_ERR: c_int = 4;
+pub const FUJI_D_OPEN_DENIED: c_int = 5;
+pub const FUJI_D_INVALID_NETWORK: c_int = 6;
+
+/// struct DiscoverInfo — enkel POD (c_int + char[64]*4 + tre c_int), ingen
+/// pekere, dermed trygg å definere i Rust.
+#[repr(C)]
+pub struct DiscoverInfo {
+    pub transport: c_int,
+    pub camera_ip: [c_char; 64],
+    pub camera_name: [c_char; 64],
+    pub camera_model: [c_char; 64],
+    pub client_name: [c_char; 64],
+    pub camera_port: c_int,
+    pub vendor_id: c_int,
+    pub product_id: c_int,
+}
+
+unsafe fn cstr_arr(buf: &[c_char]) -> String {
+    let bytes: Vec<u8> = buf
+        .iter()
+        .take_while(|&&c| c != 0)
+        .map(|&c| c as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+unsafe impl Send for DiscoverInfo {}
+
+impl DiscoverInfo {
+    pub fn camera_ip_str(&self) -> String {
+        unsafe { cstr_arr(&self.camera_ip) }
+    }
+    pub fn camera_name_str(&self) -> String {
+        unsafe { cstr_arr(&self.camera_name) }
+    }
 }
 
 /* ---- shim (c/shim.c) ---- */

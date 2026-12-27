@@ -28,6 +28,10 @@ fn main() {
         "connect" => connect(arg_or_default(rest, 0, DEFAULT_IP)),
         "list" => list(arg_or_default(rest, 0, DEFAULT_IP)),
         "probe" => probe(arg_or_default(rest, 0, DEFAULT_IP)),
+        "autosave" => match rest.get(0) {
+            Some(dir) => autosave(dir),
+            _ => usage(),
+        },
         "thumb" => match (rest.get(0), rest.get(1), rest.get(2)) {
             (Some(ip), Some(h), Some(out)) => thumb(ip, h, out),
             _ => usage(),
@@ -52,13 +56,14 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "bruk: fujicli <connect|list|probe|thumb|download|fetch-all> [ip] [...]\n\
+        "bruk: fujicli <connect|list|probe|thumb|download|fetch-all|autosave> [ip] [...]\n\
          \x20 connect <ip>              koble til og skriv kamera-identitet\n\
          \x20 list <ip>                 list alle filer\n\
          \x20 probe <ip>                diagnostikk for listing (storage/handles/events)\n\
          \x20 thumb <ip> <handle> <ut>  lagre thumbnail\n\
          \x20 download <ip> <handle> <ut>  last ned én fil\n\
-         \x20 fetch-all <ip> <mappe>    last ned alle filer (JPEG + RAF)\n\
+         \x20 fetch-all <ip> <mappe>    last ned alle filer (JPEG + RAF) via kamera-AP\n\
+         \x20 autosave <mappe>         vent på kameraet via PC AutoSave (hjemmenett)\n\
          FUJI_DEBUG=1 gir verbose libfuji-spor. Standard-ip: {DEFAULT_IP}"
     );
     exit(2);
@@ -141,6 +146,25 @@ fn download(ip: &str, handle: &str, out: &str) -> Result<(), fuji_core::Error> {
 fn fetch_all(ip: &str, dir: &str) -> Result<(), fuji_core::Error> {
     std::fs::create_dir_all(dir)?;
     let mut cam = Camera::connect(ip, "fujicli")?;
+    download_all(&mut cam, dir)
+}
+
+fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
+    std::fs::create_dir_all(dir)?;
+    println!("Venter på kameraet (PC AutoSave) …");
+    println!("På kameraet: velg PC AUTO SAVE i WIRELESS TRANSFER-menyen.");
+    println!("Kameraet må være konfigurert for samme WiFi-nettverk som denne maskinen.");
+    println!("Avbryt med Ctrl-C.");
+    let mut cam = Camera::wait_autosave("fujicli")?;
+    println!(
+        "Koblet til: {} ({:?})",
+        cam.camera_name(),
+        cam.camera_state()
+    );
+    download_all(&mut cam, dir)
+}
+
+fn download_all(cam: &mut Camera, dir: &str) -> Result<(), fuji_core::Error> {
     let state = cam.camera_state();
     println!("Koblet til: {} ({:?})", cam.camera_name(), state);
 

@@ -1,8 +1,8 @@
 diff --git a/src/fuji.c b/src/fuji.c
-index 7410def..4971507 100644
+index 7410def..dc158dd 100644
 --- a/src/fuji.c
 +++ b/src/fuji.c
-@@ -573,6 +573,29 @@ int fuji_setup(struct PtpRuntime *r, const char *client_name) {
+@@ -573,6 +573,38 @@ int fuji_setup(struct PtpRuntime *r, const char *client_name) {
  		fuji->transport = FUJI_FEATURE_WIRELESS_COMM;
  	}
  
@@ -26,6 +26,15 @@ index 7410def..4971507 100644
 +			rc = ptp_set_prop_value(r, PTP_DPC_FUJI_GetObjectVersion_DF22, version);
 +			if (rc) return rc;
 +		}
++
++		// Old 'View & Obtain Images' flow: client selects the image-view mode
++		// with DF01 = 2 (FUJI_VIEW_ALL_IMGS), then browses with standard PTP.
++		rc = ptp_set_prop_value16(r, PTP_DPC_FUJI_ClientState_DF01, FUJI_VIEW_ALL_IMGS);
++		if (rc) return rc;
++		usleep(200 * 1000);
++		rc = fuji_get_events(r);
++		if (rc) return rc;
++
 +		return 0;
 +	}
 +

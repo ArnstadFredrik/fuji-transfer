@@ -304,6 +304,22 @@ impl Camera {
             }
             sys::shim_oi_free(oi);
 
+            // 4b) Magiske pseudo-handles (0xfffffff1 = kortbeskrivelse?)
+            let oi = sys::shim_oi_new();
+            for magic in [0xfffffff1u32, 0xfffffff0] {
+                let rcm = sys::ptp_get_object_info(self.r, magic as i32, oi);
+                if rcm == 0 {
+                    out.push(format!(
+                        "  handle {magic:#x}: {} ({} B)",
+                        cstr(sys::shim_oi_filename(oi)),
+                        sys::shim_oi_size(oi)
+                    ));
+                } else {
+                    out.push(format!("  handle {magic:#x}: rc={rcm}"));
+                }
+            }
+            sys::shim_oi_free(oi);
+
             // 5) Tilstandseksperimenter: kanskje det er IMG_VIEW-modus (11)
             //    som nekter korttilgang — prøv FULL_ACCESS (DF00=2).
             self.state_battery(&mut out, "DF01=0 (forlat img-view)", || {

@@ -64,4 +64,16 @@ fn main() {
 
     println!("cargo:rerun-if-changed=c/shim.c");
     println!("cargo:rerun-if-changed=build.rs");
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("src/fuji.c").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("src/data.c").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("src/discovery.c").display()
+    );
 }

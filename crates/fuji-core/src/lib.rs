@@ -5,7 +5,7 @@
 //! Avbrudd gjøres med [`Camera::cancel`], som libfuji sjekker i
 //! nedlastings- og oppsettsløkkene via shim-hookene.
 
-use std::ffi::{CStr, CString};
+use std::ffi::{c_int, CStr, CString};
 use std::path::Path;
 use std::ptr;
 
@@ -303,8 +303,76 @@ impl Camera {
                 }
             }
             sys::shim_oi_free(oi);
+
+            // 5) Tilstandseksperimenter: kanskje det er IMG_VIEW-modus (11)
+            //    som nekter korttilgang — prøv FULL_ACCESS (DF00=2).
+            self.state_battery(&mut out, "DF01=0 (forlat img-view)", || {
+                sys::ptp_set_prop_value16(self.r, 0xdf01, 0)
+            });
+            self.state_battery(&mut out, "DF00=2 (FULL_ACCESS)", || {
+                sys::ptp_set_prop_value16(self.r, 0xdf00, 2)
+            });
         }
         out
+    }
+
+    /// Sett prop, poll events, og gjenta listing-batteriet.
+    unsafe fn state_battery(
+        &self,
+        out: &mut Vec<String>,
+        label: &str,
+        set: impl FnOnce() -> c_int,
+    ) {
+        let rc = set();
+        out.push(format!("--- {label}: rc={rc}"));
+        for _ in 0..2 {
+            let _ = sys::fuji_get_events(self.r);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        out.push(format!(
+            "  nå: state={:?} num_objects={} mode={}",
+            self.camera_state(),
+            sys::shim_priv_num_objects(self.r),
+            sys::shim_priv_selected_imgs_mode(self.r)
+        ));
+
+        let mut ids: *mut sys::PtpArray = ptr::null_mut();
+        if sys::ptp_get_storage_ids(self.r, &mut ids) == 0 && !ids.is_null() {
+            let n = sys::shim_array_len(ids);
+            out.push(format!("  GetStorageIDs: {n}"));
+            if n > 0 {
+                let id = sys::shim_array_get(ids, 0);
+                let mut a: *mut sys::PtpArray = ptr::null_mut();
+                if sys::ptp_get_object_handles(self.r, id as i32, 0, 0, &mut a) == 0 && !a.is_null()
+                {
+                    let hlen = sys::shim_array_len(a);
+                    out.push(format!("  GetObjectHandles({id:#x}): {hlen}"));
+                    if hlen > 0 {
+                        let oi = sys::shim_oi_new();
+                        for i in 0..hlen.min(3) {
+                            let h = sys::shim_array_get(a, i);
+                            let rci = sys::ptp_get_object_info(self.r, h as i32, oi);
+                            if rci == 0 {
+                                out.push(format!(
+                                    "    {} ({} B)",
+                                    cstr(sys::shim_oi_filename(oi)),
+                                    sys::shim_oi_size(oi)
+                                ));
+                            } else {
+                                out.push(format!("    handle {h:#x}: rc={rci}"));
+                            }
+                        }
+                        sys::shim_oi_free(oi);
+                    }
+                    sys::shim_array_free(a);
+                } else {
+                    out.push(format!("  GetObjectHandles({id:#x}): feil"));
+                }
+            }
+            sys::shim_array_free(ids);
+        } else {
+            out.push("  GetStorageIDs: feil".into());
+        }
     }
 
     /// JPEG-thumbnail for et objekt.

@@ -6,7 +6,7 @@
 
 #![allow(non_camel_case_types)]
 
-use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
+use std::ffi::{c_char, c_int, c_long, c_uint, c_uchar, c_ulong, c_ushort, c_void};
 
 pub type PtpRuntime = c_void;
 pub type PtpObjectInfo = c_void;
@@ -48,6 +48,8 @@ extern "C" {
 
     pub fn ptp_get_object_info(r: *mut PtpRuntime, handle: c_int, oi: *mut PtpObjectInfo) -> c_int;
     pub fn ptp_get_thumbnail(r: *mut PtpRuntime, handle: c_int) -> c_int;
+    pub fn ptp_get_storage_ids(r: *mut PtpRuntime, a: *mut *mut PtpArray) -> c_int;
+    pub fn ptp_set_prop_value16(r: *mut PtpRuntime, code: c_uint, value: c_ushort) -> c_int;
     pub fn ptp_get_object_handles(
         r: *mut PtpRuntime,
         id: c_int,
@@ -105,6 +107,7 @@ extern "C" {
     pub fn shim_priv_set_transport(r: *mut PtpRuntime, t: c_int);
     pub fn shim_priv_set_ip(r: *mut PtpRuntime, ip: *const c_char);
     pub fn shim_priv_num_objects(r: *mut PtpRuntime) -> c_int;
+    pub fn shim_priv_selected_imgs_mode(r: *mut PtpRuntime) -> c_int;
     pub fn shim_priv_camera_state(r: *mut PtpRuntime) -> c_int;
     pub fn shim_priv_card_id(r: *mut PtpRuntime) -> c_int;
 

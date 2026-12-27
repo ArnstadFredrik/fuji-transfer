@@ -230,6 +230,83 @@ impl Camera {
         Ok(c)
     }
 
+    /// Diagnostikk for listing på ulike kameragenerasjoner. Kjøres i én
+    /// sesjon (kameraøkter er kostbare — OK-trykk per tilkobling).
+    pub fn probe(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        unsafe {
+            out.push(format!(
+                "state={:?} num_objects={} selected_imgs_mode={}",
+                self.camera_state(),
+                sys::shim_priv_num_objects(self.r),
+                sys::shim_priv_selected_imgs_mode(self.r),
+            ));
+
+            // 1) Standard GetStorageIDs (0x1004)
+            let mut ids: *mut sys::PtpArray = ptr::null_mut();
+            let rc1 = sys::ptp_get_storage_ids(self.r, &mut ids);
+            if rc1 == 0 && !ids.is_null() {
+                let n = sys::shim_array_len(ids);
+                out.push(format!("GetStorageIDs: rc=0 antall={n}"));
+                for i in 0..n.min(4) {
+                    let id = sys::shim_array_get(ids, i);
+                    out.push(format!("  storage-id[{i}] = {id:#010x}"));
+
+                    // 2) GetObjectHandles per storage-id
+                    let mut a: *mut sys::PtpArray = ptr::null_mut();
+                    let rc2 = sys::ptp_get_object_handles(self.r, id as i32, 0, 0, &mut a);
+                    if rc2 == 0 && !a.is_null() {
+                        out.push(format!(
+                            "  GetObjectHandles(id={id:#010x}): {} handles",
+                            sys::shim_array_len(a)
+                        ));
+                        sys::shim_array_free(a);
+                    } else {
+                        out.push(format!("  GetObjectHandles(id={id:#010x}): feil rc={rc2}"));
+                    }
+                }
+                sys::shim_array_free(ids);
+            } else {
+                out.push(format!("GetStorageIDs: rc={rc1} (feil/tomt)"));
+            }
+
+            // 3) D220=1 (SelectedImgsMode «alle bilder»?) → events-poll
+            let rc3 = sys::ptp_set_prop_value16(self.r, 0xd220, 1);
+            out.push(format!("Set D220=1: rc={rc3}"));
+            for _ in 0..3 {
+                let rc4 = sys::fuji_get_events(self.r);
+                out.push(format!(
+                    "events-poll: rc={rc4} num_objects={} selected_imgs_mode={} state={:?}",
+                    sys::shim_priv_num_objects(self.r),
+                    sys::shim_priv_selected_imgs_mode(self.r),
+                    self.camera_state()
+                ));
+                if sys::shim_priv_num_objects(self.r) > 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+
+            // 4) Implisitte handles 1..6 —GetObjectInfo direkte
+            let oi = sys::shim_oi_new();
+            for h in 1u32..=6 {
+                let rci = sys::ptp_get_object_info(self.r, h as i32, oi);
+                if rci == 0 {
+                    out.push(format!(
+                        "  handle {h}: {} ({} B)",
+                        cstr(sys::shim_oi_filename(oi)),
+                        sys::shim_oi_size(oi)
+                    ));
+                } else {
+                    out.push(format!("  handle {h}: rc={rci}"));
+                    break;
+                }
+            }
+            sys::shim_oi_free(oi);
+        }
+        out
+    }
+
     /// JPEG-thumbnail for et objekt.
     pub fn thumbnail(&self, handle: u32) -> Result<Vec<u8>, Error> {
         unsafe {

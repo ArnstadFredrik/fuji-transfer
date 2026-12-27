@@ -102,6 +102,7 @@ void shim_priv_set_ip(struct PtpRuntime *r, const char *ip) {
 }
 
 int shim_priv_num_objects(struct PtpRuntime *r) { return fuji_get(r)->num_objects; }
+int shim_priv_selected_imgs_mode(struct PtpRuntime *r) { return fuji_get(r)->selected_imgs_mode; }
 int shim_priv_camera_state(struct PtpRuntime *r) { return fuji_get(r)->camera_state; }
 int shim_priv_card_id(struct PtpRuntime *r) { return fuji_get(r)->card_id; }
 

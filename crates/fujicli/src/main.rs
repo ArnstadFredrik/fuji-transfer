@@ -27,6 +27,7 @@ fn main() {
     let result = match cmd {
         "connect" => connect(arg_or_default(rest, 0, DEFAULT_IP)),
         "list" => list(arg_or_default(rest, 0, DEFAULT_IP)),
+        "probe" => probe(arg_or_default(rest, 0, DEFAULT_IP)),
         "thumb" => match (rest.get(0), rest.get(1), rest.get(2)) {
             (Some(ip), Some(h), Some(out)) => thumb(ip, h, out),
             _ => usage(),
@@ -51,9 +52,10 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "bruk: fujicli <connect|list|thumb|download|fetch-all> [ip] [...]\n\
+        "bruk: fujicli <connect|list|probe|thumb|download|fetch-all> [ip] [...]\n\
          \x20 connect <ip>              koble til og skriv kamera-identitet\n\
          \x20 list <ip>                 list alle filer\n\
+         \x20 probe <ip>                diagnostikk for listing (storage/handles/events)\n\
          \x20 thumb <ip> <handle> <ut>  lagre thumbnail\n\
          \x20 download <ip> <handle> <ut>  last ned én fil\n\
          \x20 fetch-all <ip> <mappe>    last ned alle filer (JPEG + RAF)\n\
@@ -98,6 +100,15 @@ fn list(ip: &str) -> Result<(), fuji_core::Error> {
                 ""
             }
         );
+    }
+    Ok(())
+}
+
+fn probe(ip: &str) -> Result<(), fuji_core::Error> {
+    let cam = Camera::connect(ip, "fujicli")?;
+    println!("Koblet til: {} — probe:", cam.camera_name());
+    for line in cam.probe() {
+        println!("{line}");
     }
     Ok(())
 }

@@ -1,14 +1,32 @@
-//! Synk-orkestrering: vent på kamera (PC AutoSave), list, last ned,
-//! og push valgfritt videre til bilde-inject.
+//! Synk-orkestrering v2: kilder (kamera / mappe) → lokalt bibliotek i
+//! bilde-inject-struktur (`<root>/<år>/<prosjekt>/raw|bilde`) → fortløpende
+//! push til bilde-inject per fil, med gjenopptak.
 //!
-//! Hele flyten ligger her (ikke i Tauri-laget) slik at den kan bygges
-//! og testes uten GUI — CLI-en (`fujicli sync`) bruker samme kode som
-//! appen.
+//! Alt ligger her (ikke i Tauri-laget) slik at det bygges og testes uten
+//! GUI — CLI-en (`fujicli`) bruker samme kode som appen.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Camera, Error};
+
+/* ---------------- konfigurasjon ---------------- */
+
+pub struct SyncConfig {
+    /// Biblioteksrot: `<library_root>/<år>/<prosjekt>/raw|bilde`
+    pub library_root: PathBuf,
+    /// Klientnavn — kameraet parkobles og søker senere etter dette navnet
+    pub client_name: String,
+    /// Prosjektnavn (kreves; mappenavn under år-mappen)
+    pub project: String,
+    /// Manuelt år — None: første bildes EXIF-/PTP-år brukes for hele prosjektet
+    pub year: Option<u32>,
+    /// bilde-inject base-URL; None = offline (lagres bare lokalt)
+    pub inject_url: Option<String>,
+}
+
+/* ---------------- hendelser ---------------- */
 
 #[derive(Debug, Clone)]
 pub enum SyncEvent {
@@ -16,8 +34,6 @@ pub enum SyncEvent {
     Waiting,
     /// Parkobling fullført — brukeren må starte overføring på kameraet
     Registered,
-    /// PTP-kobling pågår
-    Connecting,
     /// Koblet til
     Connected {
         camera: String,
@@ -25,6 +41,12 @@ pub enum SyncEvent {
     /// Listing av kortet
     Listing {
         count: usize,
+    },
+    /// Fil plassert lokalt i biblioteket
+    LocalFilePlaced {
+        file: String,
+        year: u32,
+        mappe: &'static str,
     },
     DownloadStarted {
         file: String,
@@ -41,94 +63,147 @@ pub enum SyncEvent {
     Skipped {
         file: String,
     },
-    /// Push til bilde-inject starter
-    InjectStarted {
-        url: String,
+    /// Fil pushet til bilde-inject
+    Uploaded {
+        file: String,
         project: String,
+    },
+    /// Push feilet — filen prøves igjen neste gang
+    UploadFailed {
+        file: String,
+        error: String,
+    },
+    /// Import fra mappe
+    ImportStarted {
+        source: String,
         files: usize,
     },
-    InjectProgress {
-        file: String,
-    },
-    InjectDone {
-        project: String,
-        pushed: usize,
-    },
-    InjectSkipped {
-        reason: String,
+    /// Server-treet oppdatert
+    TreeUpdated {
+        count: usize,
     },
     Message(&'static str),
     Done {
-        downloaded: usize,
+        placed: usize,
         skipped: usize,
+        uploaded: usize,
+        failed: usize,
     },
 }
 
-pub struct SyncConfig {
-    /// Destinasjonsrot — filene havner i `<dest_dir>/<prosjekt>/`
-    pub dest_dir: PathBuf,
-    /// Klientnavn — kameraet parkobles og søker senere etter dette navnet
-    pub client_name: String,
-    /// Prosjektnavn (kreves; filer i `<dest_dir>/<prosjekt>/`, pushes som dette)
-    pub project: String,
-    /// bilde-inject base-URL (f.eks. «http://10.0.0.5:3000»); None = ikke push
-    pub inject_url: Option<String>,
+/* ---------------- state (app-db) ---------------- */
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct UploadedFile {
+    pub size: u64,
+    pub uploaded_at: u64,
 }
 
-pub struct SyncResult {
-    pub downloaded: usize,
-    pub skipped: usize,
-    pub pushed_to_inject: Option<usize>,
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct ProjectState {
+    pub year: Option<u32>,
+    /// Filnavn → opplastingsinfo (bare filer med bekreftet opplasting)
+    #[serde(default)]
+    pub uploaded: std::collections::BTreeMap<String, UploadedFile>,
 }
 
-/// Nullstill avbruddsflagget og kjør hele flyten. Blokkerer til
-/// overføringen er ferdig eller [`crate::cancel_sync`] kalles.
-pub fn run_autosave_sync(
-    cfg: &SyncConfig,
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct ServerTreeEntry {
+    pub year: u32,
+    pub name: String,
+    pub image_count: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct ServerTree {
+    pub fetched_at: u64,
+    pub projects: Vec<ServerTreeEntry>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct AppState {
+    /// Per prosjekt: år + opplastede filer
+    #[serde(default)]
+    pub projects: std::collections::BTreeMap<String, ProjectState>,
+    /// Serverens prosjekt-tre (cachet; oppdateres når serveren er tilgjengelig)
+    #[serde(default)]
+    pub server_tree: Option<ServerTree>,
+}
+
+/// Les state fra `<library_root>/.fuji-transfer/state.json`
+pub fn load_state(library_root: &Path) -> AppState {
+    let path = state_path(library_root);
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_state(library_root: &Path, state: &AppState) -> Result<(), Error> {
+    let path = state_path(library_root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(state).map_err(|e| Error::Http(e.to_string()))?;
+    std::fs::write(path, json)?;
+    Ok(())
+}
+
+fn state_path(library_root: &Path) -> PathBuf {
+    library_root.join(".fuji-transfer").join("state.json")
+}
+
+/* ---------------- server-tre ---------------- */
+
+/// Hent prosjekt-treet fra bilde-inject og cache det i state.
+pub fn refresh_server_tree(
+    library_root: &Path,
+    inject_url: &str,
     on_event: &dyn Fn(SyncEvent),
-) -> Result<SyncResult, Error> {
-    crate::reset_cancel();
-    std::fs::create_dir_all(&cfg.dest_dir)?;
-
-    on_event(SyncEvent::Message("Venter på kamera (PC AutoSave) …"));
-    let mut cam = Camera::wait_autosave(&cfg.client_name, &on_event)?;
-
-    let camera = cam.camera_name();
-    on_event(SyncEvent::Connected { camera });
-
-    // Prosjektmappe: <dest_dir>/<prosjekt>/ — aldri slettet automatisk
-    let project_dir = cfg.dest_dir.join(sanitize_project(&cfg.project));
-    std::fs::create_dir_all(&project_dir)?;
-
-    let result = download_all(&mut cam, &project_dir, on_event)?;
-
-    // Push prosjektet til bilde-inject hvis konfigurert
-    let pushed = match &cfg.inject_url {
-        Some(url) => {
-            match push_to_inject(url, &project_dir, &Some(cfg.project.clone()), on_event) {
-                Ok(n) => Some(n),
-                Err(e) => {
-                    on_event(SyncEvent::Message("bilde-inject-push feilet"));
-                    let _ = e;
-                    None
-                }
-            }
+) -> Result<usize, Error> {
+    let url = format!("{}/api/prosjekter", inject_url.trim_end_matches('/'));
+    let resp = ureq::get(&url)
+        .timeout(std::time::Duration::from_secs(20))
+        .call()
+        .map_err(|e| Error::Http(e.to_string()))?;
+    if resp.status() != 200 {
+        return Err(Error::InvalidResponse("kunne ikke hente prosjekt-tre"));
+    }
+    let v: serde_json::Value = resp.into_json().map_err(|e| Error::Http(e.to_string()))?;
+    let mut projects = Vec::new();
+    if let Some(list) = v["projects"].as_array() {
+        for p in list {
+            projects.push(ServerTreeEntry {
+                year: p["year"].as_u64().unwrap_or(0) as u32,
+                name: p["name"].as_str().unwrap_or("").to_string(),
+                image_count: p["imageCount"].as_u64(),
+            });
         }
-        None => None,
-    };
-
-    on_event(SyncEvent::Done {
-        downloaded: result.0,
-        skipped: result.1,
+    }
+    let count = projects.len();
+    let mut state = load_state(library_root);
+    state.server_tree = Some(ServerTree {
+        fetched_at: now_secs(),
+        projects,
     });
-    Ok(SyncResult {
-        downloaded: result.0,
-        skipped: result.1,
-        pushed_to_inject: pushed,
-    })
+    save_state(library_root, &state)?;
+    on_event(SyncEvent::TreeUpdated { count });
+    Ok(count)
 }
 
-/// Saniter prosjektnavn: kun trygge filnavntegn
+/* ---------------- hjelpefunksjoner ---------------- */
+
+pub fn classify(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "raf" | "cr3" | "cr2" | "nef" | "arw" | "dng" | "rw2" | "orf" => "raw",
+        "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "heic" | "avif" | "gif" | "bmp" => {
+            "bilde"
+        }
+        _ => "other",
+    }
+}
+
 fn sanitize_project(name: &str) -> String {
     name.chars()
         .map(|c| match c {
@@ -141,276 +216,581 @@ fn sanitize_project(name: &str) -> String {
         .to_string()
 }
 
-/// List prosjekter i destinasjonsroten: én mappe = ett prosjekt.
-/// Returnerer (navn, antall filer, total størrelse i bytes).
-pub fn list_projects(dest_dir: &Path) -> Vec<(String, usize, u64)> {
-    let mut out = Vec::new();
-    let rd = match std::fs::read_dir(dest_dir) {
-        Ok(rd) => rd,
-        Err(_) => return out,
-    };
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if !p.is_dir() {
-            continue;
-        }
-        let name = match p.file_name().and_then(|n| n.to_str()) {
-            Some(n) if !n.starts_with('.') => n.to_string(),
-            _ => continue,
+/// Kopier en fil til biblioteket med kollisjonssuffiks; aldri overskriv.
+fn copy_unique(source: &Path, target_dir: &Path, name: &str) -> Result<PathBuf, Error> {
+    std::fs::create_dir_all(target_dir)?;
+    let ext = name
+        .rsplit_once('.')
+        .map(|(b, e)| (b.to_string(), format!(".{e}")));
+    for attempt in 0..1000u32 {
+        let candidate = match &ext {
+            Some((b, e)) if attempt > 0 => format!("{b}-{attempt}{e}"),
+            Some((b, e)) => format!("{b}{e}"),
+            None if attempt > 0 => format!("{name}-{attempt}"),
+            None => name.to_string(),
         };
-        let mut files = 0usize;
-        let mut bytes = 0u64;
-        if let Ok(rd) = std::fs::read_dir(&p) {
-            for f in rd.flatten() {
-                if let Ok(md) = f.metadata() {
-                    if md.is_file() && !f.file_name().to_string_lossy().starts_with('.') {
-                        files += 1;
-                        bytes += md.len();
-                    }
-                }
-            }
+        let target = target_dir.join(&candidate);
+        if !target.exists() {
+            std::fs::copy(source, &target)?;
+            return Ok(target);
         }
-        out.push((name, files, bytes));
     }
-    out.sort();
-    out
+    Err(Error::InvalidResponse("fant ikke unikt filnavn"))
 }
 
-/// List og last ned alle objekter (mapper filtrert, eksisterende hoppes over).
-/// Returnerer (lastet ned, hoppet over).
-fn download_all(
-    cam: &mut Camera,
-    dir: &Path,
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/* ---------------- push (bilde-inject) ---------------- */
+
+/// Push ÉN fil til bilde-inject (POST /api/import/fil).
+/// Returnerer (år, lagretSom) fra serveren.
+pub fn push_single_file(
+    inject_url: &str,
+    year: u32,
+    project: &str,
+    file: &Path,
     on_event: &dyn Fn(SyncEvent),
-) -> Result<(usize, usize), Error> {
-    on_event(SyncEvent::Message("Lister kortet …"));
-    let files = cam.list_files()?;
-    on_event(SyncEvent::Listing { count: files.len() });
+) -> Result<(u32, String), Error> {
+    let url = inject_url.trim_end_matches('/');
+    let name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("fil")
+        .to_string();
 
-    let mut ok = 0usize;
-    let mut skip = 0usize;
-    for f in &files {
-        if f.is_directory() {
-            continue;
-        }
-        let out = dir.join(&f.filename);
-        if out.exists() && std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0) == f.size {
-            skip += 1;
-            on_event(SyncEvent::Skipped {
-                file: f.filename.clone(),
-            });
-            continue;
-        }
-
-        on_event(SyncEvent::DownloadStarted {
-            file: f.filename.clone(),
-            total: f.size,
-        });
-        let name = f.filename.clone();
-        let res = cam.download(f.handle, &out, |done, total| {
-            on_event(SyncEvent::DownloadProgress {
-                file: name.clone(),
-                done,
-                total,
-            });
-        });
-        match res {
-            Ok(()) => {
-                ok += 1;
-                on_event(SyncEvent::DownloadDone {
-                    file: f.filename.clone(),
-                });
-            }
-            Err(e) => {
-                let _ = std::fs::remove_file(&out);
-                on_event(SyncEvent::Message("Nedlasting feilet"));
-                let _ = e;
-                return Err(Error::InvalidResponse("nedlasting feilet"));
-            }
-        }
-    }
-    Ok((ok, skip))
-}
-
-/// Push alle filer i mappen som nettopp er lastet ned, til bilde-inject.
-/// Fil-utvalg: hele mappen (kallet skjer rett etter en sync; eksisterende
-/// filer ble ikke rørt). Returnerer antall pushede filer.
-/// Push filene i en prosjektmappe til bilde-inject (stage → fullfor).
-/// Returnerer antall filer serveren godtok.
-pub fn push_to_inject(
-    base_url: &str,
-    dir: &Path,
-    project: &Option<String>,
-    on_event: &dyn Fn(SyncEvent),
-) -> Result<usize, Error> {
-    let url = base_url.trim_end_matches('/');
-    let job = format!(
-        "fujitransfer-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    );
-
-    let project_name = project
-        .as_deref()
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("X-T1 {}", today_date()));
-
-    // Samle filene (ikke skjulte, ikke mapper)
-    let mut files: Vec<PathBuf> = Vec::new();
-    let rd = std::fs::read_dir(dir)?;
-    for entry in rd {
-        let e = entry?;
-        let p = e.path();
-        if p.is_file() {
-            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                if !name.starts_with('.') {
-                    files.push(p.clone());
-                }
-            }
-        }
-    }
-    files.sort();
-
-    on_event(SyncEvent::InjectStarted {
-        url: url.to_string(),
-        project: project_name.clone(),
-        files: files.len(),
-    });
-    if files.is_empty() {
-        on_event(SyncEvent::InjectSkipped {
-            reason: "ingen filer å pushe".into(),
-        });
-        return Ok(0);
-    }
-
-    // Fase 1: stage — én fil per request (håndrullet multipart)
-    for path in &files {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("fil")
-            .to_string();
-        on_event(SyncEvent::InjectProgress { file: name.clone() });
-
-        let body = multipart_body(&job, &name, path)?;
-        let resp = ureq::post(&format!("{url}/import/stage"))
-            .timeout(std::time::Duration::from_secs(120))
-            .set(
-                "Content-Type",
-                &format!("multipart/form-data; boundary={BOUNDARY}"),
-            )
-            .send_bytes(&body)
-            .map_err(|e| Error::Http(e.to_string()))?;
-        if resp.status() != 200 {
-            return Err(Error::InvalidResponse("bilde-inject stage feilet"));
-        }
-    }
-
-    // Fase 2: fullfør — NDJSON-strøm; tell faktisk lagrede filer
-    let body = serde_json::json!({
-        "jobb": job,
-        "prosjektNavn": project_name,
-        "modus": "exif"
-    });
-    let resp = ureq::post(&format!("{url}/import/fullfor"))
-        .timeout(std::time::Duration::from_secs(600))
-        .send_string(&body.to_string())
-        .map_err(|e| Error::Http(e.to_string()))?;
-    if resp.status() != 200 {
-        return Err(Error::InvalidResponse("bilde-inject fullfor feilet"));
-    }
-
-    let reader = std::io::BufReader::new(resp.into_reader());
-    use std::io::BufRead;
-    let mut lagret = 0usize;
-    let mut hoppet_over: Vec<String> = Vec::new();
-    let mut feil: Vec<String> = Vec::new();
-    for line in reader.lines() {
-        let line = line.map_err(|e| Error::Http(e.to_string()))?;
-        let v: serde_json::Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        match v["type"].as_str() {
-            Some("lagret") => {
-                lagret += 1;
-                on_event(SyncEvent::InjectProgress {
-                    file: v["fil"].as_str().unwrap_or("?").to_string(),
-                });
-            }
-            Some("hoppet-over") => hoppet_over.push(format!(
-                "{} ({})",
-                v["fil"].as_str().unwrap_or("?"),
-                v["aarsak"].as_str().unwrap_or("?")
-            )),
-            Some("feil") => feil.push(format!(
-                "{}: {}",
-                v["fil"].as_str().unwrap_or("?"),
-                v["aarsak"].as_str().unwrap_or("?")
-            )),
-            Some("fullfort") => {
-                if let Some(n) = v["lagretAntall"].as_u64() {
-                    lagret = n as usize;
-                }
-            }
-            _ => {}
-        }
-    }
-    for h in &hoppet_over {
-        on_event(SyncEvent::Message("bilde-inject hoppet over fil"));
-        let _ = h;
-    }
-    for f in &feil {
-        on_event(SyncEvent::Message("bilde-inject feil under import"));
-        let _ = f;
-    }
-
-    on_event(SyncEvent::InjectDone {
-        project: project_name,
-        pushed: lagret,
-    });
-    Ok(lagret)
-}
-
-/// Bygger en multipart/form-data-body: tekstfelt «jobb», «navn» og filfelt «fil».
-const BOUNDARY: &str = "----fujitransfer-7f3a9c2b1d";
-
-fn multipart_body(job: &str, name: &str, file: &Path) -> Result<Vec<u8>, Error> {
+    // multipart: prosjekt + aar + fil (håndrullet)
     let data = std::fs::read(file)?;
-    let mut b = Vec::with_capacity(data.len() + 512);
-    let write_part = |b: &mut Vec<u8>, field: &str, value: &str| {
-        b.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
+    let boundary = "----fujitransfer-7f3a9c2b1d";
+    let mut body = Vec::with_capacity(data.len() + 1024);
+    let mut part = |b: &mut Vec<u8>, field: &str, value: &str| {
+        b.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         b.extend_from_slice(
             format!("Content-Disposition: form-data; name=\"{field}\"\r\n\r\n").as_bytes(),
         );
         b.extend_from_slice(value.as_bytes());
         b.extend_from_slice(b"\r\n");
     };
-    write_part(&mut b, "jobb", job);
-    write_part(&mut b, "navn", name);
-    b.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
-    b.extend_from_slice(
+    part(&mut body, "prosjekt", project);
+    part(&mut body, "aar", &year.to_string());
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
         format!(
             "Content-Disposition: form-data; name=\"fil\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
         )
         .as_bytes(),
     );
-    b.extend_from_slice(&data);
-    b.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
-    Ok(b)
+    body.extend_from_slice(&data);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    let resp = ureq::post(&format!("{url}/api/import/fil"))
+        .timeout(std::time::Duration::from_secs(600))
+        .set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
+        .send_bytes(&body)
+        .map_err(|e| Error::Http(e.to_string()))?;
+    if resp.status() != 200 {
+        let status = resp.status();
+        let text = resp.into_string().unwrap_or_default();
+        return Err(Error::Http(format!("{status}: {text}")));
+    }
+    let v: serde_json::Value = resp.into_json().map_err(|e| Error::Http(e.to_string()))?;
+    let year = v["aar"].as_u64().unwrap_or(year as u64) as u32;
+    let lagret_som = v["lagretSom"].as_str().unwrap_or(&name).to_string();
+    let _ = lagret_som;
+    Ok((year, name))
 }
+
+/// Push alle uopplastede filer i et lokalt prosjekt.
+/// Prosjektets år leses fra mappenavnet (`<root>/<år>/<prosjekt>/`).
+/// Returnerer (pushet, feilet).
+pub fn push_pending_project(
+    library_root: &Path,
+    year: u32,
+    project: &str,
+    inject_url: &str,
+    on_event: &dyn Fn(SyncEvent),
+) -> Result<(usize, usize), Error> {
+    let project_dir = library_root
+        .join(year.to_string())
+        .join(sanitize_project(project));
+    if !project_dir.is_dir() {
+        return Ok((0, 0));
+    }
+
+    let mut state = load_state(library_root);
+    let project_state = state.projects.entry(sanitize_project(project)).or_default();
+    if project_state.year.is_none() {
+        project_state.year = Some(year);
+    }
+
+    // Samle filer (raw/ + bilde/)
+    let mut pending: Vec<(PathBuf, String, u64)> = Vec::new();
+    for sub in ["raw", "bilde"] {
+        let sub_dir = project_dir.join(sub);
+        let rd = match std::fs::read_dir(&sub_dir) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let already = project_state
+                .uploaded
+                .get(&name)
+                .map(|u| u.size == size)
+                .unwrap_or(false);
+            if !already {
+                pending.push((p, name, size));
+            }
+        }
+    }
+
+    let mut pushed = 0usize;
+    let mut failed = 0usize;
+    for (path, name, size) in pending {
+        let res = push_single_file(inject_url, year, project, &path, on_event);
+        match res {
+            Ok(_) => {
+                pushed += 1;
+                let uploaded_entry = UploadedFile {
+                    size,
+                    uploaded_at: now_secs(),
+                };
+                let ps = state.projects.entry(sanitize_project(project)).or_default();
+                ps.uploaded.insert(name.clone(), uploaded_entry);
+                ps.year = Some(year);
+                save_state(library_root, &state)?;
+                on_event(SyncEvent::Uploaded {
+                    file: name,
+                    project: project.to_string(),
+                });
+            }
+            Err(e) => {
+                failed += 1;
+                on_event(SyncEvent::UploadFailed {
+                    file: name,
+                    error: e.to_string(),
+                });
+            }
+        }
+    }
+    Ok((pushed, failed))
+}
+
+/// Push alle lokale prosjekter som har uopplastede filer.
+pub fn push_all_pending(
+    library_root: &Path,
+    inject_url: &str,
+    on_event: &dyn Fn(SyncEvent),
+) -> Result<(usize, usize), Error> {
+    let years = match std::fs::read_dir(library_root) {
+        Ok(rd) => rd,
+        Err(_) => return Ok((0, 0)),
+    };
+    let mut total_pushed = 0usize;
+    let mut total_failed = 0usize;
+    for year_entry in years.flatten() {
+        let year_dir = year_entry.path();
+        if !year_dir.is_dir() {
+            continue;
+        }
+        let year: u32 = match year_entry.file_name().to_string_lossy().parse() {
+            Ok(y) if (1900..2100).contains(&y) => y,
+            _ => continue,
+        };
+        let projects = match std::fs::read_dir(&year_dir) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        for p in projects.flatten() {
+            if !p.path().is_dir() {
+                continue;
+            }
+            let name = p.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let (pushed, failed) =
+                push_pending_project(library_root, year, &name, inject_url, on_event)?;
+            total_pushed += pushed;
+            total_failed += failed;
+        }
+    }
+    Ok((total_pushed, total_failed))
+}
+
+/* ---------------- prosjektliste ---------------- */
+
+#[derive(Serialize, Clone)]
+pub struct ProjectInfo {
+    pub year: u32,
+    pub name: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub uploaded: usize,
+    /// Unix-tid for siste push, hvis kjent
+    pub uploaded_at: Option<u64>,
+    /// Finnes prosjektet på serveren (i cachet tre)?
+    pub on_server: bool,
+}
+
+/// List lokale prosjekter (år/prosjekt-mapper) med opplastingsstatus
+/// og om de finnes i det cachete server-treet.
+pub fn list_local_projects(library_root: &Path) -> Vec<ProjectInfo> {
+    let state = load_state(library_root);
+    let server: Vec<(u32, String)> = state
+        .server_tree
+        .as_ref()
+        .map(|t| {
+            t.projects
+                .iter()
+                .map(|p| (p.year, p.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut out = Vec::new();
+    let years = match std::fs::read_dir(library_root) {
+        Ok(rd) => rd,
+        Err(_) => return out,
+    };
+    for year_entry in years.flatten() {
+        let year_dir = year_entry.path();
+        if !year_dir.is_dir() {
+            continue;
+        }
+        let year: u32 = match year_entry.file_name().to_string_lossy().parse() {
+            Ok(y) => y,
+            Err(_) => continue,
+        };
+        let projects = match std::fs::read_dir(&year_dir) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        for p in projects.flatten() {
+            let project_dir = p.path();
+            if !project_dir.is_dir() {
+                continue;
+            }
+            let name = p.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let mut files = 0usize;
+            let mut bytes = 0u64;
+            for sub in ["raw", "bilde"] {
+                if let Ok(rd) = std::fs::read_dir(project_dir.join(sub)) {
+                    for f in rd.flatten() {
+                        if let Ok(md) = f.metadata() {
+                            if md.is_file() && !f.file_name().to_string_lossy().starts_with('.') {
+                                files += 1;
+                                bytes += md.len();
+                            }
+                        }
+                    }
+                }
+            }
+            let project_state = state.projects.get(&name);
+            let uploaded = project_state.map(|ps| ps.uploaded.len()).unwrap_or(0);
+            let uploaded_at =
+                project_state.and_then(|ps| ps.uploaded.values().map(|u| u.uploaded_at).max());
+            let on_server = server.iter().any(|(y, n)| *y == year && n == &name);
+            out.push(ProjectInfo {
+                year,
+                name,
+                files,
+                bytes,
+                uploaded,
+                uploaded_at,
+                on_server,
+            });
+        }
+    }
+    out.sort_by(|a, b| (b.year, &a.name).cmp(&(b.year, &b.name)));
+    out
+}
+
+/* ---------------- kamerakilde ---------------- */
+
+/// Kjør hele kameraflyten: vent på kamera, last ned filene til
+/// `<library_root>/<år>/<prosjekt>/raw|bilde`, push fortløpende.
+/// Blokkerer til ferdig eller [`crate::cancel_sync`] kalles.
+/// Returnerer (plassert, hoppet over, pushet, feilet).
+pub fn run_camera_sync(
+    cfg: &SyncConfig,
+    on_event: &dyn Fn(SyncEvent),
+) -> Result<(usize, usize, usize, usize), Error> {
+    crate::reset_cancel();
+    let project = sanitize_project(&cfg.project);
+    std::fs::create_dir_all(&cfg.library_root)?;
+
+    on_event(SyncEvent::Message("Venter på kamera (PC AutoSave) …"));
+    let mut cam = Camera::wait_autosave(&cfg.client_name, &on_event)?;
+
+    let camera = cam.camera_name();
+    on_event(SyncEvent::Connected { camera });
+
+    on_event(SyncEvent::Message("Lister kortet …"));
+    let files = cam.list_files()?;
+    on_event(SyncEvent::Listing { count: files.len() });
+
+    // År: manuelt override, ellers første bildes PTP-dato, ellers i år
+    let year = cfg.year.unwrap_or_else(|| {
+        files
+            .iter()
+            .find(|f| !f.is_directory())
+            .and_then(|f| crate::year_from_ptp_date(&f.date_created))
+            .unwrap_or_else(|| crate::today_date().parse().unwrap_or(2026))
+    });
+    let project_dir = cfg.library_root.join(year.to_string()).join(&project);
+
+    let mut state = load_state(&cfg.library_root);
+    let project_state = state.projects.entry(project.clone()).or_default();
+    if project_state.year.is_none() {
+        project_state.year = Some(year);
+    }
+
+    let mut placed = 0usize;
+    let mut skipped = 0usize;
+    let mut uploaded = 0usize;
+    let mut failed = 0usize;
+
+    for f in &files {
+        if f.is_directory() {
+            continue;
+        }
+        let sub = if f.is_raw() { "raw" } else { "bilde" };
+        let target_dir = project_dir.join(sub);
+        std::fs::create_dir_all(&target_dir)?;
+        let target = target_dir.join(&f.filename);
+
+        if target.exists() && std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0) == f.size {
+            skipped += 1;
+            on_event(SyncEvent::Skipped {
+                file: f.filename.clone(),
+            });
+        } else {
+            on_event(SyncEvent::DownloadStarted {
+                file: f.filename.clone(),
+                total: f.size,
+            });
+            let tmp = target_dir.join(format!(".{}.part", f.filename));
+            let name = f.filename.clone();
+            let res = cam.download(f.handle, &tmp, |done, total| {
+                on_event(SyncEvent::DownloadProgress {
+                    file: name.clone(),
+                    done,
+                    total,
+                });
+            });
+            match res {
+                Ok(()) => {
+                    // Kollisjonssikkert endelig navn
+                    let final_path = if target.exists() {
+                        copy_unique(&tmp, &target_dir, &f.filename)?
+                    } else {
+                        std::fs::rename(&tmp, &target)?;
+                        target.clone()
+                    };
+                    let _ = std::fs::remove_file(&tmp);
+                    placed += 1;
+                    let ps = state.projects.entry(project.clone()).or_default();
+                    ps.year = Some(year);
+                    save_state(&cfg.library_root, &state)?;
+                    on_event(SyncEvent::LocalFilePlaced {
+                        file: final_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("?")
+                            .to_string(),
+                        year,
+                        mappe: if f.is_raw() { "raw" } else { "bilde" },
+                    });
+                    on_event(SyncEvent::DownloadDone {
+                        file: f.filename.clone(),
+                    });
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    let _ = e;
+                    on_event(SyncEvent::Message("Nedlasting feilet"));
+                    return Err(Error::InvalidResponse("nedlasting feilet"));
+                }
+            }
+        }
+
+        // Fortløpende push av det som ligger lokalt og ikke er lastet opp
+        if let Some(url) = &cfg.inject_url {
+            let (p, f2) = push_pending_project(&cfg.library_root, year, &project, url, on_event)?;
+            uploaded += p;
+            failed += f2;
+        }
+    }
+
+    // Last opp resten som står igjen (f.eks. avbrutte tidligere økter)
+    if let Some(url) = &cfg.inject_url {
+        let (p, f2) = push_pending_project(&cfg.library_root, year, &project, url, on_event)?;
+        uploaded += p;
+        failed += f2;
+    }
+
+    // Oppdater server-treet hvis vi er online
+    if let Some(url) = &cfg.inject_url {
+        let _ = refresh_server_tree(&cfg.library_root, url, on_event);
+    }
+
+    on_event(SyncEvent::Done {
+        placed,
+        skipped,
+        uploaded,
+        failed,
+    });
+    Ok((placed, skipped, uploaded, failed))
+}
+
+/* ---------------- mappe-import (minnekort / USB-montert) ---------------- */
+
+/// Importer filer fra en mappe (minnekort, USB-montert kamera) inn i
+/// biblioteket, med fortløpende push. Kopierer — aldri sletter fra kilden.
+/// Returnerer (plassert, hoppet over, pushet, feilet).
+pub fn run_folder_import(
+    cfg: &SyncConfig,
+    source_dir: &Path,
+    on_event: &dyn Fn(SyncEvent),
+) -> Result<(usize, usize, usize, usize), Error> {
+    crate::reset_cancel();
+    let project = sanitize_project(&cfg.project);
+    std::fs::create_dir_all(&cfg.library_root)?;
+
+    // Samle media-filer rekursivt
+    let mut media: Vec<PathBuf> = Vec::new();
+    let mut stack = vec![source_dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let rd = match std::fs::read_dir(&d) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if classify(&entry.file_name().to_string_lossy()) != "other" {
+                media.push(p);
+            }
+        }
+    }
+    media.sort();
+    on_event(SyncEvent::ImportStarted {
+        source: source_dir.to_string_lossy().to_string(),
+        files: media.len(),
+    });
+    if media.is_empty() {
+        on_event(SyncEvent::Done {
+            placed: 0,
+            skipped: 0,
+            uploaded: 0,
+            failed: 0,
+        });
+        return Ok((0, 0, 0, 0));
+    }
+
+    // År: manuelt, ellers første bildes EXIF/mtime-år
+    let year = cfg.year.unwrap_or_else(|| {
+        media
+            .first()
+            .map(|p| crate::year_from_file(p))
+            .unwrap_or_else(|| crate::today_date().parse().unwrap_or(2026))
+    });
+    let project_dir = cfg.library_root.join(year.to_string()).join(&project);
+
+    let mut state = load_state(&cfg.library_root);
+    let project_state = state.projects.entry(project.clone()).or_default();
+    if project_state.year.is_none() {
+        project_state.year = Some(year);
+    }
+
+    let mut placed = 0usize;
+    let mut skipped = 0usize;
+    let mut uploaded = 0usize;
+    let mut failed = 0usize;
+
+    for src in &media {
+        let name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("fil")
+            .to_string();
+        let sub = if classify(&name) == "raw" {
+            "raw"
+        } else {
+            "bilde"
+        };
+        let size = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+        let target = project_dir.join(sub).join(&name);
+
+        if target.exists() && std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0) == size {
+            skipped += 1;
+            on_event(SyncEvent::Skipped { file: name });
+        } else {
+            let final_path = copy_unique(src, &project_dir.join(sub), &name)?;
+            placed += 1;
+            on_event(SyncEvent::LocalFilePlaced {
+                file: final_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("?")
+                    .to_string(),
+                year,
+                mappe: if sub == "raw" { "raw" } else { "bilde" },
+            });
+        }
+
+        if let Some(url) = &cfg.inject_url {
+            let (p, f2) = push_pending_project(&cfg.library_root, year, &project, url, on_event)?;
+            uploaded += p;
+            failed += f2;
+        }
+    }
+
+    // Resten av prosjektet som ikke er lastet opp
+    if let Some(url) = &cfg.inject_url {
+        let (p, f2) = push_pending_project(&cfg.library_root, year, &project, url, on_event)?;
+        uploaded += p;
+        failed += f2;
+    }
+    if let Some(url) = &cfg.inject_url {
+        let _ = refresh_server_tree(&cfg.library_root, url, on_event);
+    }
+
+    on_event(SyncEvent::Done {
+        placed,
+        skipped,
+        uploaded,
+        failed,
+    });
+    Ok((placed, skipped, uploaded, failed))
+}
+
+/* ---------------- bakoverkompatibelt ---------------- */
 
 /// Hverdato (UTC) «YYYY-MM-DD» uten chrono-avhengighet
 pub fn today_date() -> String {
-    // Hverdato uten chrono-avhengighet: UTC-dato via systemtid
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let days = secs / 86400;
-    // Sivile dato fra unix-dager (proleptisk gregoriansk, riktig for 1970–2100)
     let mut y = 1970i64;
     let mut rem = days as i64;
     loop {
@@ -443,10 +823,4 @@ pub fn today_date() -> String {
         m += 1;
     }
     format!("{y:04}-{:02}-{:02}", m + 1, rem + 1)
-}
-
-// Hold Write-importen i bruk (fjern hvis unødvendig)
-#[allow(dead_code)]
-fn _unused_write() {
-    let _ = std::io::stdout().flush();
 }

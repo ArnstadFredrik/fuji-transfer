@@ -2,11 +2,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 use fuji_core::{self as fc, SyncConfig, SyncEvent};
 
-/// Én synk om gangen
+/// Én jobb om gangen (kamera-synk eller mappe-import)
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Clone)]
@@ -24,6 +24,10 @@ struct SyncEventPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    year: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mappe: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
@@ -39,6 +43,8 @@ fn payload(kind: &str) -> SyncEventPayload {
         done: None,
         total: None,
         count: None,
+        year: None,
+        mappe: None,
         project: None,
         reason: None,
         text: None,
@@ -49,7 +55,6 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
     let p = match ev {
         SyncEvent::Waiting => payload("waiting"),
         SyncEvent::Registered => payload("registered"),
-        SyncEvent::Connecting => payload("connecting"),
         SyncEvent::Connected { camera } => {
             let mut p = payload("connected");
             p.camera = Some(camera);
@@ -58,6 +63,13 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
         SyncEvent::Listing { count } => {
             let mut p = payload("listing");
             p.count = Some(count);
+            p
+        }
+        SyncEvent::LocalFilePlaced { file, year, mappe } => {
+            let mut p = payload("local-file-placed");
+            p.file = Some(file);
+            p.year = Some(year);
+            p.mappe = Some(mappe.to_string());
             p
         }
         SyncEvent::DownloadStarted { file, total } => {
@@ -83,30 +95,27 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             p.file = Some(file);
             p
         }
-        SyncEvent::InjectStarted {
-            url: _,
-            project,
-            files,
-        } => {
-            let mut p = payload("inject-started");
+        SyncEvent::Uploaded { file, project } => {
+            let mut p = payload("uploaded");
+            p.file = Some(file);
             p.project = Some(project);
+            p
+        }
+        SyncEvent::UploadFailed { file, error } => {
+            let mut p = payload("upload-failed");
+            p.file = Some(file);
+            p.reason = Some(error);
+            p
+        }
+        SyncEvent::ImportStarted { source, files } => {
+            let mut p = payload("import-started");
+            p.text = Some(source);
             p.count = Some(files);
             p
         }
-        SyncEvent::InjectProgress { file } => {
-            let mut p = payload("inject-progress");
-            p.file = Some(file);
-            p
-        }
-        SyncEvent::InjectDone { project, pushed } => {
-            let mut p = payload("inject-done");
-            p.project = Some(project);
-            p.count = Some(pushed);
-            p
-        }
-        SyncEvent::InjectSkipped { reason } => {
-            let mut p = payload("inject-skipped");
-            p.reason = Some(reason);
+        SyncEvent::TreeUpdated { count } => {
+            let mut p = payload("tree-updated");
+            p.count = Some(count);
             p
         }
         SyncEvent::Message(text) => {
@@ -115,12 +124,16 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             p
         }
         SyncEvent::Done {
-            downloaded,
+            placed,
             skipped,
+            uploaded,
+            failed,
         } => {
             let mut p = payload("done");
-            p.count = Some(downloaded);
-            p.text = Some(format!("{skipped}"));
+            p.count = Some(placed);
+            p.total = Some(skipped as u64);
+            p.done = Some(uploaded as u64);
+            p.year = Some(failed as u32);
             p
         }
     };
@@ -136,87 +149,40 @@ fn expand_dir(dir: &str) -> PathBuf {
     PathBuf::from(dir)
 }
 
-fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("fant ikke app-datamappe: {e}"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("kunne ikke opprette datamappe: {e}"))?;
-    Ok(dir.join("state.json"))
-}
-
-fn read_state(app: &AppHandle) -> serde_json::Value {
-    let path = match state_path(app) {
-        Ok(p) => p,
-        Err(_) => return serde_json::json!({}),
-    };
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({}))
-}
-
-fn write_state(app: &AppHandle, state: &serde_json::Value) -> Result<(), String> {
-    let path = state_path(app)?;
-    std::fs::write(
-        &path,
-        serde_json::to_string_pretty(state).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| format!("kunne ikke lagre state: {e}"))
-}
-
-/// Marker et prosjekt som pushet til bilde-inject
-fn mark_pushed(app: &AppHandle, project: &str, pushed: usize) -> Result<(), String> {
-    let mut state = read_state(app);
-    let projects = state
-        .as_object_mut()
-        .ok_or_else(|| "ugyldig state".to_string())?;
-    let entry = projects
-        .entry("projects".to_string())
-        .or_insert_with(|| serde_json::json!({}));
-    if let Some(map) = entry.as_object_mut() {
-        map.insert(
-            project.to_string(),
-            serde_json::json!({
-                "pushed": pushed,
-                "at": std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0),
-            }),
-        );
+fn begin_job() -> Result<(), String> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("En jobb kjører allerede".into());
     }
-    write_state(app, &state)
+    Ok(())
 }
 
-#[derive(Serialize)]
-struct ProjectInfo {
-    name: String,
-    files: usize,
-    bytes: u64,
-    /// Unix-tid for siste push til bilde-inject, hvis kjent
-    pushed_at: Option<u64>,
-    pushed_count: Option<usize>,
-}
-
-#[tauri::command]
-fn list_projects(app: AppHandle, dir: String) -> Result<Vec<ProjectInfo>, String> {
-    let dest = expand_dir(&dir);
-    let state = read_state(&app);
-    let projects_state = state.get("projects").cloned().unwrap_or_default();
-
-    let mut out = Vec::new();
-    for (name, files, bytes) in fc::list_projects(&dest) {
-        let entry = projects_state.get(&name);
-        out.push(ProjectInfo {
-            name,
-            files,
-            bytes,
-            pushed_at: entry.and_then(|e| e["at"].as_u64()),
-            pushed_count: entry.and_then(|e| e["pushed"].as_u64()).map(|n| n as usize),
-        });
+fn finish_job(
+    app: &AppHandle,
+    project: &str,
+    res: Result<(usize, usize, usize, usize), fc::Error>,
+) {
+    RUNNING.store(false, Ordering::SeqCst);
+    match res {
+        Ok((placed, skipped, uploaded, failed)) => {
+            let _ = app.emit(
+                "sync-finished",
+                serde_json::json!({
+                    "project": project,
+                    "placed": placed,
+                    "skipped": skipped,
+                    "uploaded": uploaded,
+                    "failed": failed,
+                }),
+            );
+        }
+        Err(e) => {
+            let cancelled = matches!(e, fc::Error::Cancelled);
+            let _ = app.emit(
+                "sync-failed",
+                serde_json::json!({ "cancelled": cancelled, "error": e.to_string() }),
+            );
+        }
     }
-    Ok(out)
 }
 
 #[tauri::command]
@@ -224,6 +190,7 @@ fn start_sync(
     app: AppHandle,
     dir: String,
     project: String,
+    year: Option<u32>,
     client_name: Option<String>,
     inject_url: Option<String>,
 ) -> Result<(), String> {
@@ -231,49 +198,99 @@ fn start_sync(
     if project.is_empty() {
         return Err("Prosjektnavn mangler".into());
     }
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        return Err("En synkronisering kjører allerede".into());
-    }
+    begin_job()?;
 
     let cfg = SyncConfig {
-        dest_dir: expand_dir(&dir),
+        library_root: expand_dir(&dir),
         client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
-        project: project.clone(),
+        project,
+        year,
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),
     };
 
     let handle = app.clone();
     std::thread::spawn(move || {
-        fc::reset_cancel();
-        let res = fc::run_autosave_sync(&cfg, &|ev| map_event(ev, &handle));
+        let res = fc::run_camera_sync(&cfg, &|ev| map_event(ev, &handle));
+        finish_job(&handle, &cfg.project, res);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn import_folder(
+    app: AppHandle,
+    source_dir: String,
+    dir: String,
+    project: String,
+    year: Option<u32>,
+    client_name: Option<String>,
+    inject_url: Option<String>,
+) -> Result<(), String> {
+    let project = project.trim().to_string();
+    if project.is_empty() {
+        return Err("Prosjektnavn mangler".into());
+    }
+    begin_job()?;
+
+    let cfg = SyncConfig {
+        library_root: expand_dir(&dir),
+        client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
+        project,
+        year,
+        inject_url: inject_url.filter(|u| !u.trim().is_empty()),
+    };
+
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let res =
+            fc::run_folder_import(&cfg, &expand_dir(&source_dir), &|ev| map_event(ev, &handle));
+        finish_job(&handle, &cfg.project, res);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn push_all_pending(app: AppHandle, dir: String, inject_url: String) -> Result<(), String> {
+    begin_job()?;
+    let library_root = expand_dir(&dir);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let res = fc::push_all_pending(&library_root, &inject_url, &|ev| map_event(ev, &handle));
         RUNNING.store(false, Ordering::SeqCst);
         match res {
-            Ok(r) => {
-                if let Some(n) = r.pushed_to_inject {
-                    if let Err(e) = mark_pushed(&handle, &cfg.project, n) {
-                        log::warn!("kunne ikke lagre push-status: {e}");
-                    }
-                }
+            Ok((pushed, failed)) => {
                 let _ = handle.emit(
                     "sync-finished",
-                    serde_json::json!({
-                        "project": cfg.project,
-                        "downloaded": r.downloaded,
-                        "skipped": r.skipped,
-                        "pushedToInject": r.pushed_to_inject,
-                    }),
+                    serde_json::json!({ "placed": 0, "skipped": 0, "uploaded": pushed, "failed": failed }),
                 );
             }
             Err(e) => {
-                let cancelled = matches!(e, fc::Error::Cancelled);
                 let _ = handle.emit(
                     "sync-failed",
-                    serde_json::json!({ "cancelled": cancelled, "error": e.to_string() }),
+                    serde_json::json!({ "cancelled": false, "error": e.to_string() }),
                 );
             }
         }
     });
     Ok(())
+}
+
+#[tauri::command]
+fn refresh_tree(app: AppHandle, dir: String, inject_url: String) -> Result<usize, String> {
+    let _ = app;
+    let library_root = expand_dir(&dir);
+    fc::refresh_server_tree(&library_root, &inject_url, &|_| {}).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, String> {
+    Ok(fc::list_local_projects(&expand_dir(&dir)))
+}
+
+#[tauri::command]
+fn get_server_tree(dir: String) -> Result<Option<fc::ServerTree>, String> {
+    let state = fc::load_state(&expand_dir(&dir));
+    Ok(state.server_tree)
 }
 
 #[tauri::command]
@@ -308,10 +325,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             start_sync,
+            import_folder,
+            push_all_pending,
+            refresh_tree,
+            list_projects,
+            get_server_tree,
             cancel_sync,
             sync_running,
-            default_dir,
-            list_projects
+            default_dir
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

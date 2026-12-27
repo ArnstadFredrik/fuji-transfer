@@ -26,6 +26,8 @@
 		done?: number;
 		total?: number;
 		count?: number;
+		year?: number;
+		mappe?: string;
 		project?: string;
 		reason?: string;
 		text?: string;
@@ -35,6 +37,8 @@
 	let clientName = $state('Fredriks Mac');
 	let injectUrl = $state('');
 	let project = $state('');
+	let yearText = $state('');
+	let sourceDir = $state('');
 
 	let phase = $state<Phase>('idle');
 	let statusText = $state('Klar.');
@@ -44,13 +48,19 @@
 	let errorText = $state('');
 	let projects = $state<
 		{
+			year: number;
 			name: string;
 			files: number;
 			bytes: number;
-			pushedAt: number | null;
-			pushedCount: number | null
+			uploaded: number;
+			uploadedAt: number | null;
+			onServer: boolean;
 		}[]
 	>([]);
+	let serverProjects = $state<{ year: number; name: string; imageCount: number | null }[]>([]);
+	let treeFetchedAt = $state<number | null>(null);
+
+	const online = $derived(injectUrl.trim().length > 0);
 
 	const running = $derived(phase !== 'idle' && phase !== 'done' && phase !== 'failed');
 	const overall = $derived.by(() => {
@@ -115,74 +125,153 @@
 				addLog(`Lastet ned ${ev.file}.`);
 				break;
 			case 'skipped':
-				currentFiles = [
-					...currentFiles,
-					{ name: ev.file ?? '?', done: 0, total: 0, state: 'skipped' }
-				];
-				addLog(`${ev.file} finnes fra før — hoppet over.`);
-				break;
-			case 'inject-started':
-				phase = 'pushing';
-				statusText = `Pusher til bilde-inject («${ev.project}») …`;
-				addLog(`Pusher ${ev.count ?? 0} filer til bilde-inject.`);
-				break;
-			case 'inject-progress':
-				statusText = `Pusher ${ev.file} …`;
-				break;
-			case 'inject-done':
-				phase = 'done';
-				statusText = `Pushet ${ev.count ?? 0} filer til bilde-inject («${ev.project}»).`;
-				addLog(statusText);
-				break;
-			case 'inject-skipped':
-				addLog(`bilde-inject: ${ev.reason ?? 'hoppet over'}.`);
-				break;
-			case 'message':
-				if (ev.text) {
-					statusText = ev.text;
-					addLog(ev.text);
-				}
-				break;
-			case 'done':
-				phase = 'done';
-				statusText = `Ferdig: ${ev.count ?? 0} lastet ned, ${ev.text ?? '0'} hoppet over.`;
-				addLog(statusText);
-				break;
-		}
+			currentFiles = [
+				...currentFiles,
+				{ name: ev.file ?? '?', done: 0, total: 0, state: 'skipped' }
+			];
+			addLog(`${ev.file} finnes fra før — hoppet over.`);
+			break;
+		case 'local-file-placed':
+			addLog(`${ev.file} → ${ev.year}/${ev.project ?? ''}/${ev.mappe ?? ''}/`);
+			break;
+		case 'uploaded':
+			addLog(`Pushet ${ev.file} til bilde-inject.`);
+			break;
+		case 'upload-failed':
+			addLog(`Push feilet for ${ev.file}: ${ev.reason ?? '?'}`);
+			break;
+		case 'tree-updated':
+			addLog(`Server-tre oppdatert (${ev.count ?? 0} prosjekter).`);
+			break;
+		case 'import-started':
+			phase = 'downloading';
+			addLog(`Importerer ${ev.count ?? 0} filer fra ${ev.text ?? 'mappe'} …`);
+			break;
+		case 'message':
+			if (ev.text) {
+				statusText = ev.text;
+				addLog(ev.text);
+			}
+			break;
+		case 'done':
+			phase = 'done';
+			statusText = `Ferdig: ${ev.count ?? 0} plassert, ${ev.total ?? 0} hoppet over, ${ev.done ?? 0} pushet, ${ev.year ?? 0} feilet.`;
+			addLog(statusText);
+			break;
 	}
+}
 
-	async function start() {
-		errorText = '';
-		if (!project.trim()) {
-			errorText = 'Prosjektnavn mangler.';
-			return;
-		}
-		phase = 'waiting';
-		currentFiles = [];
-		log = [];
-		statusText = 'Venter på kameraet …';
-		try {
-			await invoke('start_sync', {
-				dir,
-				project: project.trim(),
-				clientName: clientName || null,
-				injectUrl: injectUrl || null
-			});
-		} catch (e) {
-			phase = 'failed';
-			errorText = String(e);
-			addLog(`Feil: ${errorText}`);
-		}
+async function start() {
+	errorText = '';
+	if (!project.trim()) {
+		errorText = 'Prosjektnavn mangler.';
+		return;
 	}
+	phase = 'waiting';
+	currentFiles = [];
+	log = [];
+	statusText = 'Venter på kameraet …';
+	try {
+		await invoke('start_sync', {
+			dir,
+			project: project.trim(),
+			year: yearText.trim() ? Number(yearText.trim()) : null,
+			clientName: clientName || null,
+			injectUrl: injectUrl || null
+		});
+	} catch (e) {
+		phase = 'failed';
+		errorText = String(e);
+		addLog(`Feil: ${errorText}`);
+	}
+}
 
-	async function refreshProjects() {
-		if (!dir) return;
-		try {
-			projects = await invoke('list_projects', { dir });
-		} catch (e) {
-			addLog(`Kunne ikke liste prosjekter: ${e}`);
-		}
+async function importFromFolder() {
+	errorText = '';
+	if (!project.trim()) {
+		errorText = 'Prosjektnavn mangler.';
+		return;
 	}
+	if (!sourceDir.trim()) {
+		errorText = 'Kildemappe mangler.';
+		return;
+	}
+	phase = 'downloading';
+	currentFiles = [];
+	log = [];
+	statusText = 'Importerer fra mappe …';
+	try {
+		await invoke('import_folder', {
+			sourceDir: sourceDir.trim(),
+			dir,
+			project: project.trim(),
+			year: yearText.trim() ? Number(yearText.trim()) : null,
+			clientName: clientName || null,
+			injectUrl: injectUrl || null
+		});
+	} catch (e) {
+		phase = 'failed';
+		errorText = String(e);
+		addLog(`Feil: ${errorText}`);
+	}
+}
+
+async function pushAll() {
+	if (!online) return;
+	phase = 'pushing';
+	statusText = 'Pusher uopplastede filer …';
+	try {
+		await invoke('push_all_pending', { dir, injectUrl });
+	} catch (e) {
+		phase = 'failed';
+		errorText = String(e);
+		addLog(`Feil: ${errorText}`);
+	}
+}
+
+async function refreshTree() {
+	if (!online || !dir) return;
+	try {
+		const count = await invoke<number>('refresh_tree', { dir, injectUrl });
+		addLog(`Server-tre oppdatert (${count} prosjekter).`);
+		await loadServerTree();
+	} catch (e) {
+		addLog(`Kunne ikke hente server-tre: ${e}`);
+	}
+}
+
+async function loadServerTree() {
+	if (!dir) return;
+	try {
+		const tree = await invoke<{ fetchedAt: number; projects: { year: number; name: string; imageCount: number | null }[] } | null>(
+			'get_server_tree',
+			{ dir }
+		);
+		serverProjects = tree?.projects ?? [];
+		treeFetchedAt = tree?.fetchedAt ?? null;
+	} catch (e) {
+		addLog(`Kunne ikke lese server-tre: ${e}`);
+	}
+}
+
+async function refreshProjects() {
+	if (!dir) return;
+	try {
+		projects = await invoke('list_projects', { dir });
+	} catch (e) {
+		addLog(`Kunne ikke liste prosjekter: ${e}`);
+	}
+}
+
+async function refreshAll() {
+	await Promise.all([refreshProjects(), loadServerTree()]);
+}
+
+function pickExisting(name: string) {
+	const p = serverProjects.find((sp) => sp.name === name);
+	if (p) yearText = String(p.year);
+	project = name;
+}
 
 	async function cancel() {
 		await invoke('cancel_sync');
@@ -192,12 +281,15 @@
 	$effect(() => {
 		const unsubs: Promise<UnlistenFn>[] = [
 			listen<SyncEvent>('sync-event', (e) => onEvent(e.payload)),
-			listen<{ downloaded: number; skipped: number; project?: string }>('sync-finished', (e) => {
-				phase = 'done';
-				statusText = `Ferdig: ${e.payload.downloaded} lastet ned, ${e.payload.skipped} hoppet over.`;
-				addLog(statusText);
-				refreshProjects();
-			}),
+			listen<{ placed: number; skipped: number; uploaded: number; failed: number; project?: string }>(
+				'sync-finished',
+				(e) => {
+					phase = 'done';
+					statusText = `Ferdig: ${e.payload.placed} plassert, ${e.payload.skipped} hoppet over, ${e.payload.uploaded} pushet, ${e.payload.failed} feilet.`;
+					addLog(statusText);
+					refreshAll();
+				}
+			),
 			listen<{ cancelled: boolean; error: string }>('sync-failed', (e) => {
 				phase = e.payload.cancelled ? 'idle' : 'failed';
 				statusText = e.payload.cancelled ? 'Avbrutt.' : `Feil: ${e.payload.error}`;
@@ -215,18 +307,30 @@
 		injectUrl = localStorage.getItem('ft-inject-url') ?? '';
 		project = localStorage.getItem('ft-project') ?? `X-T1 ${new Date().toISOString().slice(0, 10)}`;
 		clientName = localStorage.getItem('ft-client-name') ?? clientName;
+		yearText = localStorage.getItem('ft-year') ?? '';
+		sourceDir = localStorage.getItem('ft-source-dir') ?? '';
 		invoke<string>('default_dir').then((d) => {
 			if (!dir) dir = d;
 		});
-		refreshProjects();
+		refreshAll();
 		const save = () => {
 			localStorage.setItem('ft-dir', dir);
 			localStorage.setItem('ft-inject-url', injectUrl);
 			localStorage.setItem('ft-project', project);
 			localStorage.setItem('ft-client-name', clientName);
+			localStorage.setItem('ft-year', yearText);
+			localStorage.setItem('ft-source-dir', sourceDir);
 		};
 		const id = setInterval(save, 2000);
-		return () => clearInterval(id);
+		// Oppdater prosjekter og (online) server-tre med jevne mellomrom
+		const refresh = setInterval(() => {
+			refreshProjects();
+			if (online) refreshTree();
+		}, 60_000);
+		return () => {
+			clearInterval(id);
+			clearInterval(refresh);
+		};
 	});
 
 	function fmtSize(b: number): string {
@@ -260,11 +364,19 @@
 		<div class="controls">
 			{#if !running}
 				<button class="primary" onclick={start} disabled={!dir}>Synkroniser</button>
+				<button class="secondary" onclick={importFromFolder} disabled={!dir || !sourceDir.trim()}>
+					Importer fra mappe
+				</button>
 			{:else}
 				<button class="danger" onclick={cancel}>Avbryt</button>
 			{/if}
 			{#if !dir}
-				<span class="hint">Velg en destinasjonsmappe først.</span>
+				<span class="hint">Velg en biblioteksrot først.</span>
+			{/if}
+			{#if !online}
+				<span class="hint offline">offline — lagres bare lokalt</span>
+			{:else}
+				<span class="hint online-dot">online</span>
 			{/if}
 		</div>
 
@@ -297,37 +409,88 @@
 	<section class="card">
 		<h2>Prosjekt</h2>
 		<label>
-			<span>Prosjektnavn (mappe under destinasjonen)</span>
-			<input bind:value={project} placeholder="X-T1 2026-12-27" disabled={running} />
+			<span>Prosjektnavn (nytt eller eksisterende)</span>
+			<input
+				bind:value={project}
+				placeholder="X-T1 2026-12-27"
+				disabled={running}
+				list="server-projects"
+			/>
+		</label>
+		<datalist id="server-projects">
+			{#each serverProjects as sp (sp.year + sp.name)}
+				<option value={sp.name}>{sp.year}{sp.imageCount !== null ? ` (${sp.imageCount} bilder)` : ''}</option>
+			{/each}
+		</datalist>
+		{#if online && serverProjects.length > 0}
+			<p class="hint server-hint">
+				På serveren:
+				{#each serverProjects.slice(0, 8) as sp, i (sp.year + sp.name)}
+					{#if i > 0}·{/if}
+					<button class="linklike" onclick={() => pickExisting(sp.name)} disabled={running}
+						>{sp.name}</button
+					>
+				{/each}
+			</p>
+		{/if}
+		<label>
+			<span>År (tomt = første bildes dato)</span>
+			<input bind:value={yearText} placeholder="2026" disabled={running} />
 		</label>
 	</section>
 
-	{#if projects.length > 0}
+	{#if projects.length > 0 || serverProjects.length > 0}
 		<section class="card">
 			<div class="list-head">
 				<h2>Prosjekter</h2>
-				<button class="small" onclick={refreshProjects} disabled={running}>Oppdater</button>
+				<div class="list-actions">
+					<button class="small" onclick={refreshAll} disabled={running}>Oppdater</button>
+					{#if online}
+						<button class="small" onclick={pushAll} disabled={running}>
+							Push alle uopplastede
+						</button>
+					{/if}
+				</div>
 			</div>
 			<ul class="projects">
-				{#each projects as p (p.name)}
+				{#each projects as p (p.year + p.name)}
 					<li>
-						<span class="pname">{p.name}</span>
+						<span class="pname">{p.year}/{p.name}</span>
 						<span class="pcount">{p.files} filer · {fmtSize(p.bytes)}</span>
-						{#if p.pushedAt}
-							<span class="tag done">pushet ({p.pushedCount ?? '?'} til bilde-inject)</span>
+						{#if p.files > 0 && p.uploaded >= p.files}
+							<span class="tag done">opplastet</span>
+						{:else if p.uploaded > 0}
+							<span class="tag">{p.uploaded}/{p.files} opplastet</span>
 						{:else}
-							<span class="tag">ikke pushet</span>
+							<span class="tag">ikke lastet opp</span>
 						{/if}
+						<span class="tag server-tag" class:onserver={p.onServer}>
+							{p.onServer ? 'på server' : 'kun lokal'}</span
+						>
 					</li>
 				{/each}
+				{#each serverProjects as sp (sp.year + sp.name)}
+					{#if !projects.some((p) => p.name === sp.name)}
+						<li class="serveronly">
+							<span class="pname">{sp.year}/{sp.name}</span>
+							<span class="pcount"
+								>{sp.imageCount ?? '?'} bilder på serveren</span
+							>
+							<span class="tag done server-tag onserver">kun på server</span>
+						</li>
+					{/if}
+				{/each}
 			</ul>
+			{#if treeFetchedAt}
+				<p class="hint">Server-tre hentet {new Date(treeFetchedAt * 1000).toLocaleString('nb-NO')}.</p>
+			{/if}
 		</section>
 	{/if}
 
 	<section class="card">
 		<h2>Innstillinger</h2>
 		<label>
-			<span>Destinasjonsmappe</span>
+			<span>Biblioteksrot (år/prosjekt-mapper)</span>
 			<input bind:value={dir} placeholder="~/Pictures/Fuji" disabled={running} />
 		</label>
 		<label>
@@ -335,8 +498,12 @@
 			<input bind:value={clientName} placeholder="Fredriks Mac" disabled={running} />
 		</label>
 		<label>
-			<span>bilde-inject URL (tom = ikke push)</span>
+			<span>bilde-inject URL (tom = offline)</span>
 			<input bind:value={injectUrl} placeholder="http://10.0.0.5:3000" disabled={running} />
+		</label>
+		<label>
+			<span>Import fra mappe (minnekort / USB)</span>
+			<input bind:value={sourceDir} placeholder="/Volumes/SD-kort" disabled={running} />
 		</label>
 	</section>
 
@@ -445,6 +612,52 @@
 	button.primary {
 		background: #34c759;
 		color: #fff;
+	}
+	button.secondary {
+		background: var(--card, rgba(128, 128, 128, 0.1));
+		color: inherit;
+		border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+		font-weight: 500;
+	}
+	.offline {
+		font-weight: 600;
+	}
+	.online-dot {
+		color: #34c759;
+		font-weight: 600;
+	}
+	.list-actions {
+		display: flex;
+		gap: 8px;
+	}
+	.server-tag {
+		border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+		border-radius: 999px;
+		padding: 1px 8px;
+	}
+	.server-tag.onserver {
+		color: #34c759;
+		border-color: #34c759;
+	}
+	.serveronly {
+		opacity: 0.7;
+	}
+	.server-hint {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		align-items: center;
+		margin: 0 0 10px;
+	}
+	button.linklike {
+		background: none;
+		border: none;
+		color: #34c759;
+		padding: 0;
+		font-size: 0.8rem;
+		font-weight: 500;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 	button.danger {
 		background: #ff453a;

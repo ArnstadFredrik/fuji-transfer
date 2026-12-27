@@ -122,21 +122,17 @@ fn probe(ip: &str) -> Result<(), fuji_core::Error> {
     Ok(())
 }
 
-fn push_test(dir: &str, url: &str, project: &str) -> Result<(), fuji_core::Error> {
-    // Testkommando: kjør kun bilde-inject-push for en mappe
-    let n = fuji_core::push_to_inject(
-        url,
-        std::path::Path::new(dir),
-        &Some(project.to_string()),
-        &|ev| match ev {
-            fuji_core::SyncEvent::InjectProgress { file } => println!("  pusher {file}"),
-            fuji_core::SyncEvent::InjectDone { project, pushed } => {
-                println!("fullfort: {pushed} filer i «{project}»")
+fn push_test(dir: &str, url: &str, _project: &str) -> Result<(), fuji_core::Error> {
+    // Testkommando: push alle uopplastede filer i biblioteksroten
+    let (pushed, failed) =
+        fuji_core::push_all_pending(std::path::Path::new(dir), url, &|ev| match ev {
+            fuji_core::SyncEvent::Uploaded { file, .. } => println!("  pushet {file}"),
+            fuji_core::SyncEvent::UploadFailed { file, error } => {
+                println!("  FEIL {file}: {error}")
             }
             _ => {}
-        },
-    )?;
-    println!("pushet {n} filer");
+        })?;
+    println!("pushet {pushed} filer, {failed} feilet");
     Ok(())
 }
 
@@ -174,9 +170,10 @@ fn fetch_all(ip: &str, dir: &str) -> Result<(), fuji_core::Error> {
 fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
     let project = format!("X-T1 {}", fuji_core::today_date());
     let cfg = fuji_core::SyncConfig {
-        dest_dir: dir.into(),
+        library_root: dir.into(),
         client_name: "fujicli".into(),
         project: project.clone(),
+        year: None,
         inject_url: None,
     };
     let events = |ev: fuji_core::SyncEvent| match ev {
@@ -185,6 +182,9 @@ fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
         }
         fuji_core::SyncEvent::Connected { camera } => {
             println!("Koblet til: {camera}")
+        }
+        fuji_core::SyncEvent::LocalFilePlaced { file, year, mappe } => {
+            println!("{file} → {year}/{project}/{mappe}/")
         }
         fuji_core::SyncEvent::DownloadProgress { file, done, total } => {
             if total > 0 {
@@ -195,19 +195,21 @@ fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
         }
         fuji_core::SyncEvent::DownloadDone { file } => println!("\r{file} … ferdig"),
         fuji_core::SyncEvent::Skipped { file } => println!("{file} — finnes fra før, hoppet over"),
-        fuji_core::SyncEvent::InjectDone { project, pushed } => {
-            println!("Pushet {pushed} filer til bilde-inject («{project}»)")
+        fuji_core::SyncEvent::Uploaded { file, .. } => println!("  pushet {file}"),
+        fuji_core::SyncEvent::UploadFailed { file, error } => {
+            println!("  push feilet for {file}: {error}")
         }
         fuji_core::SyncEvent::Done {
-            downloaded,
+            placed,
             skipped,
-        } => println!("Ferdig: {downloaded} lastet ned, {skipped} hoppet over."),
+            uploaded,
+            failed,
+        } => println!(
+            "Ferdig: {placed} plassert, {skipped} hoppet over, {uploaded} pushet, {failed} feilet."
+        ),
         _ => {}
     };
-    let res = fuji_core::run_autosave_sync(&cfg, &events)?;
-    if let Some(n) = res.pushed_to_inject {
-        println!("bilde-inject: {n} filer pushet.");
-    }
+    fuji_core::run_camera_sync(&cfg, &events)?;
     Ok(())
 }
 

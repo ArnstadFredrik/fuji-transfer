@@ -88,7 +88,16 @@ Men «import-appen» i Fredriks arbeidsflyt er **[bilde-inject](https://github.c
 - **M0 — repo + scaffold** ✅ 2026-12-27: repo, plan, submodule-grunnmur.
 - **M1 — protokoll-spike** ✅ 2026-12-27 (verdict: **VALIDERT**, se [docs/verdict-m1.md](docs/verdict-m1.md)): Rust-FFI mot libfuji, CLI (`fujicli`): connect → list → thumbnails → download av JPEG+RAF mot vcam i container — alt fungerer uten hardware.
 - **M2 — hardware-validering** ✅ 2026-12-27 (verdict: **FUNGERER**, se [docs/verdict-m2.md](docs/verdict-m2.md)): ekte X-T1 over PC AutoSave — registrering, connect-datagram, PTP-listing og byte-nøyaktig nedlasting av 6 × RAF (~1,7 MB/s). AP-flyten («WIRELESS TRANSFER») dokumentert som utgat på fw 5.40.
-- **M3 — GUI (Tauri + SvelteKit):** tilkoblingsskjerm → galleri med thumbnails → velg/«hent alt nye» → nedlasting med progress og avbryt. Overføringshistorikk for «nye».
-- **M4 — bilde-inject-integrasjon:** bakgrunnssync av nedlastede filer til bilde-inject (stage → fullfør) når nettverket tillater det; overføringskø med retry.
-- **M5 — polering:** settings (destinasjonsmappe, bilde-inject-URL, prosjektnavn), WiFi auto-join (CoreWLAN) med manuell fallback, feilhåndtering/gjenopptak.
-- **M6 — release:** CI bygger usignert dmg (aarch64) på tag `v*`, norske release-notater.
+- **M3 — GUI (Tauri + SvelteKit)** ✅ 2026-12-27: tilkobling → nedlasting med progress og avbryt (PC AutoSave-sporet).
+- **M4 — bilde-inject-integrasjon** ✅ 2026-12-27: push av nedlastede filer til bilde-inject.
+- **M5 — v2-omstrukturering** ✅ 2026-12-27 (se [spørsmål-dokument](../../files/fuji-transfer/sporsmal-v2.md)):
+  - Lokalt bibliotek i bilde-inject-struktur `<rot>/<år>/<prosjekt>/raw|bilde`
+  - **Fortløpende opplasting** per fil via nytt `POST /api/import/fil` (bilde-inject 3c48528)
+  - **Gjenopptak** av avbrutte opplastingar (`state.json` per fil) + «Push alle uopplastede»
+  - **Prosjekt-tre** fra server, cachet offline, oppdatert på intervall; server-prosjekter kan være push-mål
+  - **Mappe-import** fra minnekort / USB-montert kamera (kopi, aldri slett)
+  - År: manuelt eller første bildes EXIF/PTP-dato
+- **M6 — release:** CI bygger usignert dmg (aarch64) på tag `v*`, norske release-notater. *(neste)*
+
+### Åpne spørsmål (svar samles i spørsmåls-dokumentet)
+Duplikat-sjekk på serveren ved tapte push-svar; auto-push ved oppstart; USB-PTP (kablet); RAF-årsverifisering mot ekte filer.

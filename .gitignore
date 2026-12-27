@@ -1,0 +1,14 @@
+# Frontend
+node_modules/
+dist/
+build/
+.svelte-kit/
+
+# Rust
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# OS / editor
+.DS_Store
+*.swp

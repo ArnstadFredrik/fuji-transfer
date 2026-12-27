@@ -27,6 +27,12 @@
 4. **Thumbnails kan ha en container-header før JPEG-data** (12 B i vcam-emulasjonen; en del real-Fuji-varianter også) — SOI-normalisering (`ff d8 ff`-søk) i `Camera::thumbnail`.
 5. **Mappelister kommer som objekter** (obj_format 0x3001) — filtreres i listing/nedlasting.
 
+## M2-funn (ekte X-T1, 2026-12-27)
+
+- Tilkobling til ekte X-T1 fungerer: handshake, versjonsprops, gallerimodus (DF01=11, `REMOTE_IMG_VIEW`), RemoteVersion 0x20001.
+- **X-T1 rapporterer ObjectCount (D222) = 0** i events — ulikt X-T2-emulasjonen (D222=123). Dermed feiler libfuji sin implisitte handle-liste med PTP_RUNTIME_ERR (-6).
+- Fiks: fallback-kjede i `list_files` — libfuji-vei → ekstra events-poll → **standard GetObjectHandles (0x1007)**. Regresjonstestet mot vcam.
+
 ## Anbefaling for videre bygg
 
 - Strategien holder: libfuji C statisk lenket inn i Rust, ingen struct-layout-replikering, progress/cancel via hooks.

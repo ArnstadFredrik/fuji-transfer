@@ -48,6 +48,13 @@ extern "C" {
 
     pub fn ptp_get_object_info(r: *mut PtpRuntime, handle: c_int, oi: *mut PtpObjectInfo) -> c_int;
     pub fn ptp_get_thumbnail(r: *mut PtpRuntime, handle: c_int) -> c_int;
+    pub fn ptp_get_object_handles(
+        r: *mut PtpRuntime,
+        id: c_int,
+        format: c_int,
+        assoc: c_int,
+        a: *mut *mut PtpArray,
+    ) -> c_int;
     pub fn ptp_get_device_info(r: *mut PtpRuntime, di: *mut c_void) -> c_int;
     pub fn ptp_device_info_json(di: *mut c_void, buf: *mut c_char, max: c_uint) -> c_int;
 }
@@ -70,6 +77,7 @@ extern "C" {
     pub fn fuji_ptp_close(r: *mut PtpRuntime);
     pub fn fuji_reset_ptp(r: *mut PtpRuntime) -> c_int;
     pub fn fuji_setup(r: *mut PtpRuntime, client_name: *const c_char) -> c_int;
+    pub fn fuji_get_events(r: *mut PtpRuntime) -> c_int;
     pub fn fuji_config_image_gallery(r: *mut PtpRuntime) -> c_int;
     pub fn fuji_get_thumb(
         r: *mut PtpRuntime,

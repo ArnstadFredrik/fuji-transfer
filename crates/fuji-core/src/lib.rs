@@ -178,12 +178,7 @@ impl Camera {
     /// Liste alle objekter kameraet eksponerer i gjeldende modus.
     pub fn list_files(&self) -> Result<Vec<FileInfo>, Error> {
         unsafe {
-            let mut a: *mut sys::PtpArray = ptr::null_mut();
-            rc(sys::ptp_fuji_get_object_handles(self.r, &mut a))?;
-            if a.is_null() {
-                return Err(Error::InvalidResponse("null-handleliste"));
-            }
-
+            let a = self.object_handles()?;
             let len = sys::shim_array_len(a);
             let mut out = Vec::with_capacity(len.max(0) as usize);
             let oi = sys::shim_oi_new();
@@ -208,6 +203,31 @@ impl Camera {
             sys::shim_array_free(a);
             Ok(out)
         }
+    }
+
+    /// Hent objekt-handleliste med fallback for gamle kameraer der
+    /// ObjectCount (D222) ikke rapporteres i events (f.eks. X-T1):
+    ///  1. libfuji-veien (implisitte handles fra num_objects)
+    ///  2. ekstra events-poll — X-T1 kan rapportere antallet sent
+    ///  3. standard PTP GetObjectHandles (0x1007)
+    unsafe fn object_handles(&self) -> Result<*mut sys::PtpArray, Error> {
+        let mut a: *mut sys::PtpArray = ptr::null_mut();
+        if sys::ptp_fuji_get_object_handles(self.r, &mut a) == 0 && !a.is_null() {
+            return Ok(a);
+        }
+
+        let _ = sys::fuji_get_events(self.r);
+        let mut b: *mut sys::PtpArray = ptr::null_mut();
+        if sys::ptp_fuji_get_object_handles(self.r, &mut b) == 0 && !b.is_null() {
+            return Ok(b);
+        }
+
+        let mut c: *mut sys::PtpArray = ptr::null_mut();
+        rc(sys::ptp_get_object_handles(self.r, -1, 0, 0, &mut c))?;
+        if c.is_null() {
+            return Err(Error::InvalidResponse("tom handleliste"));
+        }
+        Ok(c)
     }
 
     /// JPEG-thumbnail for et objekt.

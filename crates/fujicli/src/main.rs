@@ -77,7 +77,11 @@ fn connect(ip: &str) -> Result<(), fuji_core::Error> {
 
 fn list(ip: &str) -> Result<(), fuji_core::Error> {
     let cam = Camera::connect(ip, "fujicli")?;
-    println!("Koblet til: {} ({:?})", cam.camera_name(), cam.camera_state());
+    println!(
+        "Koblet til: {} ({:?})",
+        cam.camera_name(),
+        cam.camera_state()
+    );
     let files = cam.list_files()?;
     println!("{} filer:", files.len());
     for f in &files {
@@ -86,7 +90,13 @@ fn list(ip: &str) -> Result<(), fuji_core::Error> {
             f.handle,
             f.filename,
             f.size,
-            if f.is_raw() { "RAW" } else if f.is_jpeg() { "JPEG" } else { "" }
+            if f.is_raw() {
+                "RAW"
+            } else if f.is_jpeg() {
+                "JPEG"
+            } else {
+                ""
+            }
         );
     }
     Ok(())

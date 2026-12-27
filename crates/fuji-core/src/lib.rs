@@ -117,7 +117,12 @@ impl Camera {
             let ip_c = CString::new(ip).map_err(|_| Error::InvalidResponse("ugyldig ip"))?;
             sys::shim_priv_set_ip(r, ip_c.as_ptr());
 
-            if let Err(e) = rc(sys::ptpip_connect(r, ip_c.as_ptr(), sys::FUJI_CMD_IP_PORT, 0)) {
+            if let Err(e) = rc(sys::ptpip_connect(
+                r,
+                ip_c.as_ptr(),
+                sys::FUJI_CMD_IP_PORT,
+                0,
+            )) {
                 return Err(e);
             }
             sys::fuji_reset_ptp(r);

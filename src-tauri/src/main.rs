@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-  fuji_transfer_lib::run();
+    fuji_transfer_lib::run();
 }

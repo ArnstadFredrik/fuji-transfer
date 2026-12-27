@@ -1,3 +1,26 @@
+diff --git a/src/discovery.c b/src/discovery.c
+index 17d1fe9..5595ec6 100644
+--- a/src/discovery.c
++++ b/src/discovery.c
+@@ -354,7 +354,8 @@ static int accept_connect(struct DiscoveryState *s, struct DiscoverInfo *info, c
+ 
+ 	ptp_verbose_log(s->r, "Finished connecting\n");
+ 
+-	info->camera_port = FUJI_CMD_IP_PORT;
++	// [fuji-transfer patch] Keep the port the camera sent us in DSCPORT —
++	// it does not necessarily open its PTP server on FUJI_CMD_IP_PORT.
+ 
+ 	fuji_discovery_update_progress(s->r, FUJI_UM_ALL_DONE);
+ 
+@@ -636,6 +637,8 @@ static int state_idle(struct DiscoveryState *s, struct DiscoverInfo *info, const
+ 			fuji_discovery_update_progress(s->r, FUJI_UM_GOT_FIRST_MESSAGE);
+ 			int rc = accept_connect(s, info, greeting);
+ 			if (rc) return -1;
++			// [fuji-transfer patch] Log what the camera told us
++			ptp_verbose_log(s->r, "Camera %s port %d\n", info->camera_ip, info->camera_port);
+ 			return FUJI_D_GO_PTP;
+ 		}
+ 	}
 diff --git a/src/fuji.c b/src/fuji.c
 index 7410def..dc158dd 100644
 --- a/src/fuji.c

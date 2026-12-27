@@ -157,7 +157,7 @@ fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
     println!("Avbryt med Ctrl-C.");
     let mut cam = Camera::wait_autosave("fujicli")?;
     println!(
-        "Koblet til: {} ({:?})",
+        "Koblet til: {} ({:?}) — laster ned til {dir}",
         cam.camera_name(),
         cam.camera_state()
     );

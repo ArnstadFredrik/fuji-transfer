@@ -179,7 +179,25 @@ impl Camera {
                 sys::FUJI_CMD_IP_PORT
             };
 
-            if let Err(e) = rc(sys::ptpip_connect(r, ip_c.as_ptr(), port, 0)) {
+            // Porten kommer fra kameraets DSCPORT i IMPORT-forespørselen;
+            // serveren kan trenge et øyeblikk, så prøv igjen ved timeout.
+            let mut connect_err = None;
+            for attempt in 0..5 {
+                if attempt > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                }
+                match rc(sys::ptpip_connect(r, ip_c.as_ptr(), port, 0)) {
+                    Ok(()) => {
+                        connect_err = None;
+                        break;
+                    }
+                    Err(Error::Ptp(-5)) | Err(Error::Ptp(-1)) => {
+                        connect_err = Some(Error::Ptp(-1));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            if let Some(e) = connect_err {
                 return Err(e);
             }
             if let Err(e) = rc(sys::fuji_setup(r, name_c.as_ptr())) {

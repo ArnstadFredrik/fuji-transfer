@@ -11,6 +11,19 @@ use std::ptr;
 
 use fuji_sys as sys;
 
+pub mod sync;
+pub use sync::{run_autosave_sync, SyncConfig, SyncEvent, SyncResult};
+
+/// Sett avbruddsflagget — avbryter pågående synk/oppsett/nedlasting.
+pub fn cancel_sync() {
+    unsafe { sys::shim_set_cancel(1) }
+}
+
+/// Nullstill avbruddsflagget (kjøres ved oppstart av ny synk).
+pub fn reset_cancel() {
+    unsafe { sys::shim_set_cancel(0) }
+}
+
 #[derive(Debug)]
 pub enum Error {
     /// C-siden returnerte ikke-null (ptp/libfuji-returkode)
@@ -22,6 +35,8 @@ pub enum Error {
     InvalidResponse(&'static str),
     /// Avbrutt
     Cancelled,
+    /// Feil fra HTTP-klienten (bilde-inject-push)
+    Http(String),
 }
 
 impl std::fmt::Display for Error {
@@ -32,6 +47,7 @@ impl std::fmt::Display for Error {
             Error::Io(e) => write!(f, "I/O-feil: {e}"),
             Error::InvalidResponse(m) => write!(f, "Ugyldig respons: {m}"),
             Error::Cancelled => write!(f, "Avbrutt"),
+            Error::Http(m) => write!(f, "HTTP-feil: {m}"),
         }
     }
 }
@@ -149,7 +165,10 @@ impl Camera {
     /// (meny: PC AUTO SAVE SETTING), og brukeren velger «PC AUTO SAVE»
     /// på kameraet. Blokkerer til kameraet dukker opp; avbryt med
     /// [`Camera::cancel`] fra en annen tråd.
-    pub fn wait_autosave(client_name: &str) -> Result<Self, Error> {
+    pub fn wait_autosave(
+        client_name: &str,
+        on_event: &dyn Fn(crate::sync::SyncEvent),
+    ) -> Result<Self, Error> {
         unsafe {
             let r = sys::fuji_ptp_new(sys::PTP_IP_USB);
             if r.is_null() {
@@ -170,7 +189,7 @@ impl Camera {
                     sys::FUJI_D_REGISTERED => {
                         // Parkobling ferdig — kameraet venter nå på at
                         // brukeren starter overføringen på kameraskjermen.
-                        eprintln!("Kameraet er registrert — velg overføring på kameraet …");
+                        on_event(crate::sync::SyncEvent::Registered);
                         continue;
                     }
                     sys::FUJI_D_CANCELED => return Err(Error::Cancelled),

@@ -7,3 +7,5 @@ description = "Trygt Rust-lag over libfuji: tilkobling, galleri-listing, thumbna
 
 [dependencies]
 fuji-sys = { path = "../fuji-sys" }
+ureq = { version = "2", features = ["json"] }
+serde_json = "1"

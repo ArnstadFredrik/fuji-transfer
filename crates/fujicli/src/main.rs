@@ -150,18 +150,42 @@ fn fetch_all(ip: &str, dir: &str) -> Result<(), fuji_core::Error> {
 }
 
 fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
-    std::fs::create_dir_all(dir)?;
-    println!("Venter på kameraet (PC AutoSave) …");
-    println!("På kameraet: velg PC AUTO SAVE i WIRELESS TRANSFER-menyen.");
-    println!("Kameraet må være konfigurert for samme WiFi-nettverk som denne maskinen.");
-    println!("Avbryt med Ctrl-C.");
-    let mut cam = Camera::wait_autosave("fujicli")?;
-    println!(
-        "Koblet til: {} ({:?}) — laster ned til {dir}",
-        cam.camera_name(),
-        cam.camera_state()
-    );
-    download_all(&mut cam, dir)
+    let cfg = fuji_core::SyncConfig {
+        dest_dir: dir.into(),
+        client_name: "fujicli".into(),
+        inject_url: None,
+        inject_project: None,
+    };
+    let events = |ev: fuji_core::SyncEvent| match ev {
+        fuji_core::SyncEvent::Registered => {
+            println!("Kameraet er registrert — velg overføring på kameraet …")
+        }
+        fuji_core::SyncEvent::Connected { camera } => {
+            println!("Koblet til: {camera}")
+        }
+        fuji_core::SyncEvent::DownloadProgress { file, done, total } => {
+            if total > 0 {
+                print!("\r{file} … {}%", done * 100 / total);
+                use std::io::Write;
+                let _ = std::io::stdout().flush();
+            }
+        }
+        fuji_core::SyncEvent::DownloadDone { file } => println!("\r{file} … ferdig"),
+        fuji_core::SyncEvent::Skipped { file } => println!("{file} — finnes fra før, hoppet over"),
+        fuji_core::SyncEvent::InjectDone { project, pushed } => {
+            println!("Pushet {pushed} filer til bilde-inject («{project}»)")
+        }
+        fuji_core::SyncEvent::Done {
+            downloaded,
+            skipped,
+        } => println!("Ferdig: {downloaded} lastet ned, {skipped} hoppet over."),
+        _ => {}
+    };
+    let res = fuji_core::run_autosave_sync(&cfg, &events)?;
+    if let Some(n) = res.pushed_to_inject {
+        println!("bilde-inject: {n} filer pushet.");
+    }
+    Ok(())
 }
 
 fn download_all(cam: &mut Camera, dir: &str) -> Result<(), fuji_core::Error> {

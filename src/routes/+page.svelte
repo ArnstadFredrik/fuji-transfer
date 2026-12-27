@@ -34,7 +34,7 @@
 	let dir = $state('');
 	let clientName = $state('Fredriks Mac');
 	let injectUrl = $state('');
-	let injectProject = $state('');
+	let project = $state('');
 
 	let phase = $state<Phase>('idle');
 	let statusText = $state('Klar.');
@@ -42,6 +42,15 @@
 	let currentFiles = $state<FileProgress[]>([]);
 	let log = $state<{ time: string; text: string }[]>([]);
 	let errorText = $state('');
+	let projects = $state<
+		{
+			name: string;
+			files: number;
+			bytes: number;
+			pushedAt: number | null;
+			pushedCount: number | null
+		}[]
+	>([]);
 
 	const running = $derived(phase !== 'idle' && phase !== 'done' && phase !== 'failed');
 	const overall = $derived.by(() => {
@@ -144,6 +153,10 @@
 
 	async function start() {
 		errorText = '';
+		if (!project.trim()) {
+			errorText = 'Prosjektnavn mangler.';
+			return;
+		}
 		phase = 'waiting';
 		currentFiles = [];
 		log = [];
@@ -151,14 +164,23 @@
 		try {
 			await invoke('start_sync', {
 				dir,
+				project: project.trim(),
 				clientName: clientName || null,
-				injectUrl: injectUrl || null,
-				injectProject: injectProject || null
+				injectUrl: injectUrl || null
 			});
 		} catch (e) {
 			phase = 'failed';
 			errorText = String(e);
 			addLog(`Feil: ${errorText}`);
+		}
+	}
+
+	async function refreshProjects() {
+		if (!dir) return;
+		try {
+			projects = await invoke('list_projects', { dir });
+		} catch (e) {
+			addLog(`Kunne ikke liste prosjekter: ${e}`);
 		}
 	}
 
@@ -170,10 +192,11 @@
 	$effect(() => {
 		const unsubs: Promise<UnlistenFn>[] = [
 			listen<SyncEvent>('sync-event', (e) => onEvent(e.payload)),
-			listen<{ downloaded: number; skipped: number }>('sync-finished', (e) => {
+			listen<{ downloaded: number; skipped: number; project?: string }>('sync-finished', (e) => {
 				phase = 'done';
 				statusText = `Ferdig: ${e.payload.downloaded} lastet ned, ${e.payload.skipped} hoppet over.`;
 				addLog(statusText);
+				refreshProjects();
 			}),
 			listen<{ cancelled: boolean; error: string }>('sync-failed', (e) => {
 				phase = e.payload.cancelled ? 'idle' : 'failed';
@@ -190,15 +213,16 @@
 	$effect(() => {
 		dir = localStorage.getItem('ft-dir') ?? '';
 		injectUrl = localStorage.getItem('ft-inject-url') ?? '';
-		injectProject = localStorage.getItem('ft-inject-project') ?? '';
+		project = localStorage.getItem('ft-project') ?? `X-T1 ${new Date().toISOString().slice(0, 10)}`;
 		clientName = localStorage.getItem('ft-client-name') ?? clientName;
 		invoke<string>('default_dir').then((d) => {
 			if (!dir) dir = d;
 		});
+		refreshProjects();
 		const save = () => {
 			localStorage.setItem('ft-dir', dir);
 			localStorage.setItem('ft-inject-url', injectUrl);
-			localStorage.setItem('ft-inject-project', injectProject);
+			localStorage.setItem('ft-project', project);
 			localStorage.setItem('ft-client-name', clientName);
 		};
 		const id = setInterval(save, 2000);
@@ -271,6 +295,36 @@
 	{/if}
 
 	<section class="card">
+		<h2>Prosjekt</h2>
+		<label>
+			<span>Prosjektnavn (mappe under destinasjonen)</span>
+			<input bind:value={project} placeholder="X-T1 2026-12-27" disabled={running} />
+		</label>
+	</section>
+
+	{#if projects.length > 0}
+		<section class="card">
+			<div class="list-head">
+				<h2>Prosjekter</h2>
+				<button class="small" onclick={refreshProjects} disabled={running}>Oppdater</button>
+			</div>
+			<ul class="projects">
+				{#each projects as p (p.name)}
+					<li>
+						<span class="pname">{p.name}</span>
+						<span class="pcount">{p.files} filer · {fmtSize(p.bytes)}</span>
+						{#if p.pushedAt}
+							<span class="tag done">pushet ({p.pushedCount ?? '?'} til bilde-inject)</span>
+						{:else}
+							<span class="tag">ikke pushet</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
+	<section class="card">
 		<h2>Innstillinger</h2>
 		<label>
 			<span>Destinasjonsmappe</span>
@@ -283,10 +337,6 @@
 		<label>
 			<span>bilde-inject URL (tom = ikke push)</span>
 			<input bind:value={injectUrl} placeholder="http://10.0.0.5:3000" disabled={running} />
-		</label>
-		<label>
-			<span>Prosjektnavn i bilde-inject</span>
-			<input bind:value={injectProject} placeholder="X-T1 2026-12-27" disabled={running} />
 		</label>
 	</section>
 
@@ -457,6 +507,45 @@
 	}
 	label span {
 		color: var(--muted, #888);
+	}
+	.list-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	.list-head h2 {
+		margin: 0 0 0;
+	}
+	button.small {
+		padding: 4px 12px;
+		font-size: 0.8rem;
+		background: var(--card, rgba(128, 128, 128, 0.1));
+		color: inherit;
+		border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+		font-weight: 400;
+	}
+	.projects {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+	.projects li {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		font-size: 0.9rem;
+	}
+	.pname {
+		flex: 1;
+		font-weight: 500;
+	}
+	.pcount {
+		color: var(--muted, #888);
+		font-size: 0.8rem;
+		font-variant-numeric: tabular-nums;
 	}
 	input {
 		background: transparent;

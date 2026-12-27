@@ -32,6 +32,10 @@ fn main() {
             Some(dir) => autosave(dir),
             _ => usage(),
         },
+        "push-test" => match (rest.get(0), rest.get(1), rest.get(2)) {
+            (Some(dir), Some(url), Some(project)) => push_test(dir, url, project),
+            _ => usage(),
+        },
         "thumb" => match (rest.get(0), rest.get(1), rest.get(2)) {
             (Some(ip), Some(h), Some(out)) => thumb(ip, h, out),
             _ => usage(),
@@ -118,6 +122,24 @@ fn probe(ip: &str) -> Result<(), fuji_core::Error> {
     Ok(())
 }
 
+fn push_test(dir: &str, url: &str, project: &str) -> Result<(), fuji_core::Error> {
+    // Testkommando: kjør kun bilde-inject-push for en mappe
+    let n = fuji_core::push_to_inject(
+        url,
+        std::path::Path::new(dir),
+        &Some(project.to_string()),
+        &|ev| match ev {
+            fuji_core::SyncEvent::InjectProgress { file } => println!("  pusher {file}"),
+            fuji_core::SyncEvent::InjectDone { project, pushed } => {
+                println!("fullfort: {pushed} filer i «{project}»")
+            }
+            _ => {}
+        },
+    )?;
+    println!("pushet {n} filer");
+    Ok(())
+}
+
 fn thumb(ip: &str, handle: &str, out: &str) -> Result<(), fuji_core::Error> {
     let cam = Camera::connect(ip, "fujicli")?;
     let data = cam.thumbnail(parse_handle(handle)?)?;
@@ -150,11 +172,12 @@ fn fetch_all(ip: &str, dir: &str) -> Result<(), fuji_core::Error> {
 }
 
 fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
+    let project = format!("X-T1 {}", fuji_core::today_date());
     let cfg = fuji_core::SyncConfig {
         dest_dir: dir.into(),
         client_name: "fujicli".into(),
+        project: project.clone(),
         inject_url: None,
-        inject_project: None,
     };
     let events = |ev: fuji_core::SyncEvent| match ev {
         fuji_core::SyncEvent::Registered => {

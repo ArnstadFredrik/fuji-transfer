@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use fuji_core::{self as fc, SyncConfig, SyncEvent};
 
@@ -136,14 +136,103 @@ fn expand_dir(dir: &str) -> PathBuf {
     PathBuf::from(dir)
 }
 
+fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("fant ikke app-datamappe: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("kunne ikke opprette datamappe: {e}"))?;
+    Ok(dir.join("state.json"))
+}
+
+fn read_state(app: &AppHandle) -> serde_json::Value {
+    let path = match state_path(app) {
+        Ok(p) => p,
+        Err(_) => return serde_json::json!({}),
+    };
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn write_state(app: &AppHandle, state: &serde_json::Value) -> Result<(), String> {
+    let path = state_path(app)?;
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(state).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("kunne ikke lagre state: {e}"))
+}
+
+/// Marker et prosjekt som pushet til bilde-inject
+fn mark_pushed(app: &AppHandle, project: &str, pushed: usize) -> Result<(), String> {
+    let mut state = read_state(app);
+    let projects = state
+        .as_object_mut()
+        .ok_or_else(|| "ugyldig state".to_string())?;
+    let entry = projects
+        .entry("projects".to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if let Some(map) = entry.as_object_mut() {
+        map.insert(
+            project.to_string(),
+            serde_json::json!({
+                "pushed": pushed,
+                "at": std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+            }),
+        );
+    }
+    write_state(app, &state)
+}
+
+#[derive(Serialize)]
+struct ProjectInfo {
+    name: String,
+    files: usize,
+    bytes: u64,
+    /// Unix-tid for siste push til bilde-inject, hvis kjent
+    pushed_at: Option<u64>,
+    pushed_count: Option<usize>,
+}
+
+#[tauri::command]
+fn list_projects(app: AppHandle, dir: String) -> Result<Vec<ProjectInfo>, String> {
+    let dest = expand_dir(&dir);
+    let state = read_state(&app);
+    let projects_state = state.get("projects").cloned().unwrap_or_default();
+
+    let mut out = Vec::new();
+    for (name, files, bytes) in fc::list_projects(&dest) {
+        let entry = projects_state.get(&name);
+        out.push(ProjectInfo {
+            name,
+            files,
+            bytes,
+            pushed_at: entry.and_then(|e| e["at"].as_u64()),
+            pushed_count: entry
+                .and_then(|e| e["pushed"].as_u64())
+                .map(|n| n as usize),
+        });
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 fn start_sync(
     app: AppHandle,
     dir: String,
+    project: String,
     client_name: Option<String>,
     inject_url: Option<String>,
-    inject_project: Option<String>,
 ) -> Result<(), String> {
+    let project = project.trim().to_string();
+    if project.is_empty() {
+        return Err("Prosjektnavn mangler".into());
+    }
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Err("En synkronisering kjører allerede".into());
     }
@@ -151,8 +240,8 @@ fn start_sync(
     let cfg = SyncConfig {
         dest_dir: expand_dir(&dir),
         client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
+        project: project.clone(),
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),
-        inject_project: inject_project.filter(|p| !p.trim().is_empty()),
     };
 
     let handle = app.clone();
@@ -162,9 +251,15 @@ fn start_sync(
         RUNNING.store(false, Ordering::SeqCst);
         match res {
             Ok(r) => {
+                if let Some(n) = r.pushed_to_inject {
+                    if let Err(e) = mark_pushed(&handle, &cfg.project, n) {
+                        log::warn!("kunne ikke lagre push-status: {e}");
+                    }
+                }
                 let _ = handle.emit(
                     "sync-finished",
                     serde_json::json!({
+                        "project": cfg.project,
                         "downloaded": r.downloaded,
                         "skipped": r.skipped,
                         "pushedToInject": r.pushed_to_inject,
@@ -217,7 +312,8 @@ pub fn run() {
             start_sync,
             cancel_sync,
             sync_running,
-            default_dir
+            default_dir,
+            list_projects
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

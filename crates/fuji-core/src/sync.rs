@@ -65,13 +65,14 @@ pub enum SyncEvent {
 }
 
 pub struct SyncConfig {
+    /// Destinasjonsrot — filene havner i `<dest_dir>/<prosjekt>/`
     pub dest_dir: PathBuf,
     /// Klientnavn — kameraet parkobles og søker senere etter dette navnet
     pub client_name: String,
+    /// Prosjektnavn (kreves; filer i `<dest_dir>/<prosjekt>/`, pushes som dette)
+    pub project: String,
     /// bilde-inject base-URL (f.eks. «http://10.0.0.5:3000»); None = ikke push
     pub inject_url: Option<String>,
-    /// Prosjektnavn i bilde-inject; None → «X-T1 <dato>»
-    pub inject_project: Option<String>,
 }
 
 pub struct SyncResult {
@@ -95,18 +96,24 @@ pub fn run_autosave_sync(
     let camera = cam.camera_name();
     on_event(SyncEvent::Connected { camera });
 
-    let result = download_all(&mut cam, &cfg.dest_dir, on_event)?;
+    // Prosjektmappe: <dest_dir>/<prosjekt>/ — aldri slettet automatisk
+    let project_dir = cfg.dest_dir.join(sanitize_project(&cfg.project));
+    std::fs::create_dir_all(&project_dir)?;
 
-    // Push til bilde-inject hvis konfigurert
+    let result = download_all(&mut cam, &project_dir, on_event)?;
+
+    // Push prosjektet til bilde-inject hvis konfigurert
     let pushed = match &cfg.inject_url {
-        Some(url) => match push_to_inject(url, &cfg.dest_dir, &cfg.inject_project, on_event) {
-            Ok(n) => Some(n),
-            Err(e) => {
-                on_event(SyncEvent::Message("bilde-inject-push feilet"));
-                let _ = e;
-                None
+        Some(url) => {
+            match push_to_inject(url, &project_dir, &Some(cfg.project.clone()), on_event) {
+                Ok(n) => Some(n),
+                Err(e) => {
+                    on_event(SyncEvent::Message("bilde-inject-push feilet"));
+                    let _ = e;
+                    None
+                }
             }
-        },
+        }
         None => None,
     };
 
@@ -119,6 +126,54 @@ pub fn run_autosave_sync(
         skipped: result.1,
         pushed_to_inject: pushed,
     })
+}
+
+/// Saniter prosjektnavn: kun trygge filnavntegn
+fn sanitize_project(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            _ => c,
+        })
+        .collect::<String>()
+        .trim()
+        .trim_matches('.')
+        .to_string()
+}
+
+/// List prosjekter i destinasjonsroten: én mappe = ett prosjekt.
+/// Returnerer (navn, antall filer, total størrelse i bytes).
+pub fn list_projects(dest_dir: &Path) -> Vec<(String, usize, u64)> {
+    let mut out = Vec::new();
+    let rd = match std::fs::read_dir(dest_dir) {
+        Ok(rd) => rd,
+        Err(_) => return out,
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = match p.file_name().and_then(|n| n.to_str()) {
+            Some(n) if !n.starts_with('.') => n.to_string(),
+            _ => continue,
+        };
+        let mut files = 0usize;
+        let mut bytes = 0u64;
+        if let Ok(rd) = std::fs::read_dir(&p) {
+            for f in rd.flatten() {
+                if let Ok(md) = f.metadata() {
+                    if md.is_file() && !f.file_name().to_string_lossy().starts_with('.') {
+                        files += 1;
+                        bytes += md.len();
+                    }
+                }
+            }
+        }
+        out.push((name, files, bytes));
+    }
+    out.sort();
+    out
 }
 
 /// List og last ned alle objekter (mapper filtrert, eksisterende hoppes over).
@@ -180,7 +235,9 @@ fn download_all(
 /// Push alle filer i mappen som nettopp er lastet ned, til bilde-inject.
 /// Fil-utvalg: hele mappen (kallet skjer rett etter en sync; eksisterende
 /// filer ble ikke rørt). Returnerer antall pushede filer.
-fn push_to_inject(
+/// Push filene i en prosjektmappe til bilde-inject (stage → fullfor).
+/// Returnerer antall filer serveren godtok.
+pub fn push_to_inject(
     base_url: &str,
     dir: &Path,
     project: &Option<String>,
@@ -198,7 +255,7 @@ fn push_to_inject(
     let project_name = project
         .as_deref()
         .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("X-T1 {}", chrono_today()));
+        .unwrap_or_else(|| format!("X-T1 {}", today_date()));
 
     // Samle filene (ikke skjulte, ikke mapper)
     let mut files: Vec<PathBuf> = Vec::new();
@@ -251,7 +308,7 @@ fn push_to_inject(
         }
     }
 
-    // Fase 2: fullfør — JSON med NDJSON-svar
+    // Fase 2: fullfør — NDJSON-strøm; tell faktisk lagrede filer
     let body = serde_json::json!({
         "jobb": job,
         "prosjektNavn": project_name,
@@ -265,11 +322,56 @@ fn push_to_inject(
         return Err(Error::InvalidResponse("bilde-inject fullfor feilet"));
     }
 
+    let reader = std::io::BufReader::new(resp.into_reader());
+    use std::io::BufRead;
+    let mut lagret = 0usize;
+    let mut hoppet_over: Vec<String> = Vec::new();
+    let mut feil: Vec<String> = Vec::new();
+    for line in reader.lines() {
+        let line = line.map_err(|e| Error::Http(e.to_string()))?;
+        let v: serde_json::Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        match v["type"].as_str() {
+            Some("lagret") => {
+                lagret += 1;
+                on_event(SyncEvent::InjectProgress {
+                    file: v["fil"].as_str().unwrap_or("?").to_string(),
+                });
+            }
+            Some("hoppet-over") => hoppet_over.push(format!(
+                "{} ({})",
+                v["fil"].as_str().unwrap_or("?"),
+                v["aarsak"].as_str().unwrap_or("?")
+            )),
+            Some("feil") => feil.push(format!(
+                "{}: {}",
+                v["fil"].as_str().unwrap_or("?"),
+                v["aarsak"].as_str().unwrap_or("?")
+            )),
+            Some("fullfort") => {
+                if let Some(n) = v["lagretAntall"].as_u64() {
+                    lagret = n as usize;
+                }
+            }
+            _ => {}
+        }
+    }
+    for h in &hoppet_over {
+        on_event(SyncEvent::Message("bilde-inject hoppet over fil"));
+        let _ = h;
+    }
+    for f in &feil {
+        on_event(SyncEvent::Message("bilde-inject feil under import"));
+        let _ = f;
+    }
+
     on_event(SyncEvent::InjectDone {
         project: project_name,
-        pushed: files.len(),
+        pushed: lagret,
     });
-    Ok(files.len())
+    Ok(lagret)
 }
 
 /// Bygger en multipart/form-data-body: tekstfelt «jobb», «navn» og filfelt «fil».
@@ -300,7 +402,8 @@ fn multipart_body(job: &str, name: &str, file: &Path) -> Result<Vec<u8>, Error> 
     Ok(b)
 }
 
-fn chrono_today() -> String {
+/// Hverdato (UTC) «YYYY-MM-DD» uten chrono-avhengighet
+pub fn today_date() -> String {
     // Hverdato uten chrono-avhengighet: UTC-dato via systemtid
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

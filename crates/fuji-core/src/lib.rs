@@ -65,6 +65,10 @@ pub struct FileInfo {
 }
 
 impl FileInfo {
+    /// PTP-objektformat 0x3001 = Association (mappe)
+    pub fn is_directory(&self) -> bool {
+        self.object_format == 0x3001
+    }
     pub fn is_raw(&self) -> bool {
         self.filename.to_ascii_uppercase().ends_with(".RAF")
     }
@@ -109,7 +113,8 @@ impl Camera {
     /// trykke OK på kameraet mens dette kaller blokkerer.
     pub fn connect(ip: &str, client_name: &str) -> Result<Self, Error> {
         unsafe {
-            let r = sys::ptp_new(sys::PTP_IP_USB);
+            // fuji_ptp_new = ptp_new + fuji_reset_ptp (allokerer priv)
+            let r = sys::fuji_ptp_new(sys::PTP_IP_USB);
             if r.is_null() {
                 return Err(Error::InvalidResponse("ptp_new ga null"));
             }
@@ -125,7 +130,6 @@ impl Camera {
             )) {
                 return Err(e);
             }
-            sys::fuji_reset_ptp(r);
 
             let name_c =
                 CString::new(client_name).map_err(|_| Error::InvalidResponse("ugyldig navn"))?;
@@ -221,6 +225,13 @@ impl Camera {
             }
             let mut out = vec![0u8; length as usize];
             sys::shim_payload_copy(self.r, out.as_mut_ptr(), length);
+            // Normaliser: noen responser (og vcam-emulasjonen) legger en
+            // container/header foran JPEG-dataene — trim til SOI-marker.
+            if let Some(soi) = out.windows(3).position(|w| w == [0xff, 0xd8, 0xff]) {
+                if soi > 0 {
+                    out.drain(..soi);
+                }
+            }
             Ok(out)
         }
     }
@@ -269,6 +280,7 @@ impl Drop for Camera {
         unsafe {
             let _ = sys::ptp_close_session(self.r);
             sys::ptpip_device_close(self.r);
+            sys::fuji_ptp_close(self.r);
         }
     }
 }

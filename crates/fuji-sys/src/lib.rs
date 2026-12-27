@@ -66,6 +66,8 @@ pub type FujiDownloadCallback = Option<
 >;
 
 extern "C" {
+    pub fn fuji_ptp_new(options: c_int) -> *mut PtpRuntime;
+    pub fn fuji_ptp_close(r: *mut PtpRuntime);
     pub fn fuji_reset_ptp(r: *mut PtpRuntime) -> c_int;
     pub fn fuji_setup(r: *mut PtpRuntime, client_name: *const c_char) -> c_int;
     pub fn fuji_config_image_gallery(r: *mut PtpRuntime) -> c_int;

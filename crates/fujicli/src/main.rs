@@ -167,6 +167,9 @@ fn fetch_all(ip: &str, dir: &str) -> Result<(), fuji_core::Error> {
     let mut ok = 0u32;
     let mut skip = 0u32;
     for f in &files {
+        if f.is_directory() {
+            continue;
+        }
         let out = PathBuf::from(dir).join(&f.filename);
         if out.exists() && std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0) == f.size {
             skip += 1;

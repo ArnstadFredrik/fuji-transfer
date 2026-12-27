@@ -86,7 +86,7 @@ Men «import-appen» i Fredriks arbeidsflyt er **[bilde-inject](https://github.c
 ## 7. Milepæler (justert etter intervju)
 
 - **M0 — repo + scaffold** ✅ 2026-12-27: repo, plan, submodule-grunnmur.
-- **M1 — protokoll-spike:** Rust-FFI mot libfuji, CLI (`fujicli`): connect → list → thumbnails → download av JPEG+RAF mot vcam i container. Verdict-dokument i `docs/`.
+- **M1 — protokoll-spike** ✅ 2026-12-27 (verdict: **VALIDERT**, se [docs/verdict-m1.md](docs/verdict-m1.md)): Rust-FFI mot libfuji, CLI (`fujicli`): connect → list → thumbnails → download av JPEG+RAF mot vcam i container — alt fungerer uten hardware.
 - **M2 — hardware-validering:** Fredrik kjører CLI mot ekte X-T1 fra Mac-en; lander menyflyt, OK-trykk, kamera-state, hastighet. Avgjør om libfuji-strategien holder.
 - **M3 — GUI (Tauri + SvelteKit):** tilkoblingsskjerm → galleri med thumbnails → velg/«hent alt nye» → nedlasting med progress og avbryt. Overføringshistorikk for «nye».
 - **M4 — bilde-inject-integrasjon:** bakgrunnssync av nedlastede filer til bilde-inject (stage → fullfør) når nettverket tillater det; overføringskø med retry.

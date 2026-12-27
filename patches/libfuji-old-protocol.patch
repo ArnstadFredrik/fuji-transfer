@@ -1,0 +1,34 @@
+diff --git a/src/fuji.c b/src/fuji.c
+index 7410def..4971507 100644
+--- a/src/fuji.c
++++ b/src/fuji.c
+@@ -573,6 +573,29 @@ int fuji_setup(struct PtpRuntime *r, const char *client_name) {
+ 		fuji->transport = FUJI_FEATURE_WIRELESS_COMM;
+ 	}
+ 
++	// [fuji-transfer patch] Old-protocol cameras (X-T1 fw 5.x, remote_version
++	// 0x20001): 'View & Obtain Images' flow — no remote mode, no DF01 writes.
++	// Setting mode 5 here puts the camera into a dead-end remote state (LCD
++	// off, card AccessDenied). The card is browsed with standard PTP
++	// operations right after the version properties.
++	if (fuji->remote_version == 0x20001 && fuji->transport == FUJI_FEATURE_WIRELESS_COMM) {
++		rc = fuji_config_card(r);
++		if (rc) return rc;
++
++		rc = ptp_get_prop_value(r, PTP_DPC_FUJI_GetObjectVersion_DF22);
++		if (rc == PTP_CHECK_CODE) {
++			ptp_verbose_log(r, "DF22 unsupported on old camera\n");
++		} else if (rc) {
++			return rc;
++		} else {
++			int version = ptp_parse_prop_value(r);
++			ptp_verbose_log(r, "PTP_DPC_FUJI_GetObjectVersion_DF22: 0x%X\n", version);
++			rc = ptp_set_prop_value(r, PTP_DPC_FUJI_GetObjectVersion_DF22, version);
++			if (rc) return rc;
++		}
++		return 0;
++	}
++
+ 	rc = fuji_config_init_mode(r);
+ 	if (rc) {
+ 		ptp_verbose_log(r, "fuji_config_init_mode: %d\n", rc);

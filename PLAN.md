@@ -31,11 +31,15 @@ Tauri-app for macOS som kobler til Fujifilm X-T1 over WiFi, lister alle bilder o
 
 macOS sin native kamera-importpipeline (Bilder/Image Capture) kan **ikke** se X-T1 over WiFi — den snakker standard PTP/IP, ikke Fujis variant. Direkte WiFi-import via systemets innfelt er dermed umulig uavhengig av app.
 
-Mulig i praksis likevel, via appen:
+Men «import-appen» i Fredriks arbeidsflyt er **[bilde-inject](https://github.com/ArnstadFredrik/bilde-inject)** (selvhostet på hjemmeserveren), og den har programmatisk opplastings-API:
 
-1. **Mappe + auto-import:** appen laster ned til en mappe, og kjører etterpå `osascript` mot Bilder.app (`tell application "Photos" to import …`). Merkbart som vanlig import i Bilder. → foreslått som valgbar toggle.
-2. **Mappe uten import:** filene lander i `~/Pictures/Fuji/` (eller valgfri sti), brukeren importerer selv.
-3. **Fase 2 — PC AutoSave-modus:** kameraet pusher selv over hjemmenettet; appen kan da ligge i bakgrunnen og auto-importere etter hvert som bilder kommer. Nærmest «import-app»-opplevelsen, men krever PC-AutoSave-oppsett på kameraet.
+1. `POST /import/stage` — multipart per fil (`jobb`-id, `navn`, `fil`), stager på tmp og leser EXIF-år.
+2. `POST /import/fullfor` — JSON `{jobb, prosjektNavn, modus: 'exif'|'fast', aar?}`, flytter stagede filer inn i biblioteket med XMP + preview (NDJSON-progress).
+
+**Nettverksrealiteten:** mens Mac-en er koblet på kameraets AP er hjemmenettet (og dermed bilde-inject) utilgjengelig. Dermed to-fase-flyt:
+
+- **Fase A (på kamera-WiFi):** alle JPEG + RAF lastes ned til lokal mappe på Mac-en.
+- **Fase B ( når Mac-en er på vanlig nett):** appen pusher automatisk videre til bilde-inject (stage → fullfør, prosjektnavn f.eks. «X-T1 <dato>», modus `exif`). Kjører automatisk i bakgrunnen hvis nettilgang finnes; ellers ved neste appstart.
 
 ## 3. Arkitektur
 
@@ -56,7 +60,7 @@ Mulig i praksis likevel, via appen:
 - **libfuji** som git-submodule (trekker libpict med som egen submodule), bygget statisk inn i Rust-backend via `build.rs` (cmake/cc).
 - Rust-bindings: libfuji leverer `rust/libfuji-sys` (eksperimentell, «no linking» — vi tar ansvar for linking og skriver et tynt, trygt lag over).
 - **libfuji sine frontend-hooks** gir oss integrasjonspunktene: `app_ptp_download_file` (progress → Tauri events), `fuji_discovery_check_cancel` (avbryt-kanal), `app_send_cam_name` osv. Blokkerende C-kjøring på bakgrunnstråd (`spawn_blocking`).
-- Tauri-commands: `camera_connect`, `list_objects`, `get_thumbnail`, `download_files` (progress-events), `cancel`, `import_to_photos`.
+- Tauri-commands: `camera_connect`, `list_objects`, `get_thumbnail`, `download_files` (progress-events), `cancel`, `sync_to_bilde_inject`.
 - Frontend: SvelteKit + TypeScript (samme stack som for øvrig).
 - Testing: **vcam** i CI/container (mock-kamera, X-T1-generasjon) — hele protokollflyten testes uten hardware; ekte X-T1-validering gjør Fredrik fra Mac-en via en CLI-binary (M2).
 
@@ -68,22 +72,23 @@ Mulig i praksis likevel, via appen:
 | Vet ikke nøyaktig hvilken menymodus X-T1 gir (MULTIPLE_TRANSFER vs FULL_ACCESS) fra «WIRELESS TRANSFER» | M2 mapper menyvalgene på kameraet og logger kamera-state per valg |
 | vcam krever libusb/libexif/libjpeg-dev som mangler i containeren (ingen apt) | Bygg nødvendige deps fra kilde i workspace, eller stub USB-backend (kun TCP-trengs) |
 | WiFi-join må gjøres manuelt i Systeminnstillinger (macOS begrenser programmatisk join) | Appen oppdager kameraet automatisk når nettverket er borte; auto-join er strech-mål (CoreWLAN) |
-| RAW over WiFi er tregt (~25 MB/fil) | JPEG default; RAW valgbart |
+| RAW over WiFi er tregt (~25 MB/fil) | Valgt likevel (intervju): alltid JPEG + RAF; progress-visning og tålmodighetskommunikasjon i UI |
 | Usignert dmg + Gatekeeper | Høyreklikk → Åpne, samme rutine som web-pdf-appen |
 
-## 5. Milepæler
+## 6. Beslutninger (intervju med Fredrik, 2026-12-27)
 
-- **M0 — repo + scaffold** ✅ 2026-12-27: repo, plan, submodule-grunnmur, CI (rust+frontend build).
-- **M1 — protokoll-spike:** Rust FFI mot libfuji, CLI (`fujicli`): connect → list → thumbnails → download mot vcam i container. Verdict-dokument i `docs/`.
-- **M2 — hardware-validering:** Fredrik kjører CLI mot ekte X-T1 fra Mac-en; lander menyflyt, OK-trykk, kamera-state, hastighet (JPEG + RAF). Denne avgjør om libfuji-strategien holder.
-- **M3 — GUI:** tilkoblingsskjerm → galleri med thumbnails → velg/bare-alle → nedlasting med progress og avbryt.
-- **M4 — polering:** settings (destinasjon, JPEG/RAW, auto-import til Bilder), feilhåndtering/gjenopptak, tom-kort/avbrutt-tilkobling.
-- **M5 — release:** CI bygger usignert dmg (aarch64) på tag `v*`, norske release-notater.
+- **Hovedmodus: begge** — galleri med thumbnails (koble til, se, velge, laste ned) **og** «hent alt jeg ikke har overført før» (appens egen overføringshistorikk, f.eks. SQLite med filnavn+størrelse).
+- **Format: alltid JPEG + RAW (RAF)** — begge typer overføres hver gang.
+- **Landingsplass: mappe**, og alle bildene skal videre til **bilde-inject** uansett (to-fase-flyt over).
+- **Bygg: begge** — CI-dmg i GitHub Releases + dev-instruksjoner for lokal bygging.
+- **WiFi: programmatisk auto-join forsøkes** (CoreWLAN fra appen) med manuell join som fallback hvis det er buggete.
 
-## 6. Åpne spørsmål (landes i intervju)
+## 7. Milepæler (justert etter intervju)
 
-- Hovedmodus: galleri-browsing, «hent alt nye», eller begge?
-- JPEG kun eller JPEG + RAF?
-- Landingsplass: mappe, auto-import i Bilder.app, eller begge valgbart?
-- Bygg: CI-dmg, lokalt på Mac, eller begge?
-- WiFi-flyt: manuell join + auto-oppdagelse OK?
+- **M0 — repo + scaffold** ✅ 2026-12-27: repo, plan, submodule-grunnmur.
+- **M1 — protokoll-spike:** Rust-FFI mot libfuji, CLI (`fujicli`): connect → list → thumbnails → download av JPEG+RAF mot vcam i container. Verdict-dokument i `docs/`.
+- **M2 — hardware-validering:** Fredrik kjører CLI mot ekte X-T1 fra Mac-en; lander menyflyt, OK-trykk, kamera-state, hastighet. Avgjør om libfuji-strategien holder.
+- **M3 — GUI (Tauri + SvelteKit):** tilkoblingsskjerm → galleri med thumbnails → velg/«hent alt nye» → nedlasting med progress og avbryt. Overføringshistorikk for «nye».
+- **M4 — bilde-inject-integrasjon:** bakgrunnssync av nedlastede filer til bilde-inject (stage → fullfør) når nettverket tillater det; overføringskø med retry.
+- **M5 — polering:** settings (destinasjonsmappe, bilde-inject-URL, prosjektnavn), WiFi auto-join (CoreWLAN) med manuell fallback, feilhåndtering/gjenopptak.
+- **M6 — release:** CI bygger usignert dmg (aarch64) på tag `v*`, norske release-notater.

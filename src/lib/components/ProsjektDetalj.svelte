@@ -301,21 +301,12 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
-		if (event.defaultPrevented || isTextField(event.target)) return;
-		if (event.key === 'ArrowRight') {
-			// Piltaster virker alltid: åpner storvisningen om den er lukket
-			if (!viewerApen) apneStorvisning(viewerIndex);
-			else stepViewer(1);
-		} else if (event.key === 'ArrowLeft') {
-			if (!viewerApen) {
-				// ← fra galleriet åpner bakerst; → åpner der du var
-				viewerIndex = Math.max(0, synlige.length - 1);
-				apneStorvisning(viewerIndex);
-			} else stepViewer(-1);
-		} else if (!viewerApen) {
-			// Øvrige hurtigtaster (0–5, x, v, r/R) gjelder bare i storvisningen
-			return;
-		} else if (/^[0-5]$/.test(event.key) && current) {
+		// Alle hurtigtaster gjelder kun i storskjermvisningen — i grid-et
+		// skal piltastene ikke gjøre noe
+		if (!viewerApen || event.defaultPrevented || isTextField(event.target)) return;
+		if (event.key === 'ArrowRight') stepViewer(1);
+		else if (event.key === 'ArrowLeft') stepViewer(-1);
+		else if (/^[0-5]$/.test(event.key) && current) {
 			settMeta(current, Number(event.key), current.flag);
 		} else if (event.key === 'x' && current) {
 			avvisOgGaaVidere(current);

@@ -749,7 +749,7 @@ pub fn run_camera_sync(
 
     // Oppdater server-treet hvis vi er online
     if let Some(url) = &cfg.inject_url {
-        let _ = refresh_server_tree(&cfg.library_root, url, on_event);
+        let _ = refresh_server_tree(&cfg.library_root, url, &*on_event);
     }
 
     on_event(SyncEvent::Done {
@@ -856,7 +856,7 @@ pub fn flytt_staging_til_prosjekt(
 pub fn run_folder_import(
     cfg: &SyncConfig,
     source_dir: &Path,
-    on_event: &dyn Fn(SyncEvent),
+    on_event: std::sync::Arc<dyn Fn(SyncEvent) + Send + Sync>,
 ) -> Result<(usize, usize, usize, usize), Error> {
     // Samle media-filer rekursivt
     let mut media: Vec<PathBuf> = Vec::new();
@@ -884,7 +884,7 @@ pub fn run_folder_import(
 pub fn run_files_import(
     cfg: &SyncConfig,
     files: &[PathBuf],
-    on_event: &dyn Fn(SyncEvent),
+    on_event: std::sync::Arc<dyn Fn(SyncEvent) + Send + Sync>,
 ) -> Result<(usize, usize, usize, usize), Error> {
     let mut media: Vec<PathBuf> = files
         .iter()
@@ -906,7 +906,7 @@ fn ingest_paths(
     cfg: &SyncConfig,
     media: Vec<PathBuf>,
     source_label: &str,
-    on_event: &dyn Fn(SyncEvent),
+    on_event: std::sync::Arc<dyn Fn(SyncEvent) + Send + Sync>,
 ) -> Result<(usize, usize, usize, usize), Error> {
     crate::reset_cancel();
     std::fs::create_dir_all(&cfg.library_root)?;
@@ -962,8 +962,38 @@ fn ingest_paths(
 
     let mut placed = 0usize;
     let mut skipped = 0usize;
-    let mut uploaded = 0usize;
     let mut failed = 0usize;
+
+    // Push-arbeidertråd: kjører PARALLELT med kopieringen og pusher
+    // plasserte filer fortløpende (serveren støtter flere opplastingar).
+    // Kopier-løkken varsler per fil over en kanal; når kanalen lukkes tar
+    // arbeideren en siste runde og summerer.
+    let (push_tx, push_rx) = std::sync::mpsc::channel::<()>();
+    let pusher = match (cfg.inject_url.clone(), project.clone()) {
+        (Some(url), Some(p)) => {
+            let lib = cfg.library_root.clone();
+            let ev = std::sync::Arc::clone(&on_event);
+            Some(std::thread::spawn(move || {
+                let mut uploaded = 0usize;
+                let mut failed = 0usize;
+                while push_rx.recv().is_ok() {
+                    // Push-feil (serveren utilgjengelig) er ikke-fatal:
+                    // filene ligger lokalt og prøves ved neste runde/oppstart
+                    if let Ok((a, b)) = push_pending_project(&lib, year, &p, &url, &*ev) {
+                        uploaded += a;
+                        failed += b;
+                    }
+                }
+                // Siste runde: alt som gjenstår (eller ble lagt til underveis)
+                if let Ok((a, b)) = push_pending_project(&lib, year, &p, &url, &*ev) {
+                    uploaded += a;
+                    failed += b;
+                }
+                (uploaded, failed)
+            }))
+        }
+        _ => None,
+    };
 
     for src in &media {
         let name = src
@@ -1003,20 +1033,24 @@ fn ingest_paths(
             });
         }
 
-        // NB: push skjer ÉN gang etter kopier-løkken (under) — per-fil-push
-        // her gjorde lokal import treg (hash-sjekk over nett per fil).
+        // NB: push skjer i arbeidertråden parallelt med kopieringen
+        let _ = push_tx.send(());
     }
 
-    // Push ÉN gang etter at alt er kopiert — per-fil-push her inne i løkken
-    // gjorde lokal import treg (hash-sjekk over nett med 60 s timeout per
-    // fil, selv offline).
-    if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
-        let (p, f2) = push_pending_project(&cfg.library_root, year, p, url, on_event)?;
-        uploaded += p;
-        failed += f2;
+    // Kanalen lukkes: arbeideren tar siste runde og avslutter
+    drop(push_tx);
+    let mut uploaded = 0usize;
+    if let Some(handle) = pusher {
+        match handle.join() {
+            Ok((u, f)) => {
+                uploaded = u;
+                failed += f;
+            }
+            Err(_) => return Err(Error::InvalidResponse("push-tråd krasjet")),
+        }
     }
     if let Some(url) = &cfg.inject_url {
-        let _ = refresh_server_tree(&cfg.library_root, url, on_event);
+        let _ = refresh_server_tree(&cfg.library_root, url, &*on_event);
     }
 
     on_event(SyncEvent::Done {

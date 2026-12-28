@@ -11,6 +11,8 @@
 	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
 	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
 	import { BildeRating, Breadcrumbs, Filterbar } from '@arnstadfredrik/bilde-ui';
+	import AvvisKnapp from './prosjekt/avvis-knapp.svelte';
+	import BeholdKnapp from './prosjekt/behold-knapp.svelte';
 
 	type GalleriBilde = {
 		file: string;
@@ -436,6 +438,12 @@
 					<p class="hint">
 						{current.subfolder} · bilde {viewerIndex + 1} av {synlige.length}
 					</p>
+					{#if current.flag && current.rating !== -1}
+						<p class="merke ok stor-status">🚩 Valgt</p>
+					{/if}
+					{#if current.rating === -1}
+						<p class="merke feil-merke stor-status">Avvist</p>
+					{/if}
 					{#if current.duplikatAv}
 						<p class="merke duplikat" title={`Samme innhold finnes også: ${current.duplikatAv}`}>
 							<CopyIcon aria-hidden="true" size={11} /> Duplikat — samme innhold:
@@ -456,15 +464,14 @@
 					<div class="felt">
 						<span class="felt-leder">Avvis / behold</span>
 						<div class="row">
-							<Button
-								data-variant={current.rating === -1 ? 'destructive' : undefined}
-								onclick={() => avvisOgGaaVidere(current)}
-							>
-								{current.rating === -1 ? 'Angre avvis' : 'Avvis (x)'}
-							</Button>
-							<Button data-variant="solid" onclick={() => beholdOgGaaVidere(current)}>
-								{current.flag && current.rating !== -1 ? 'Angre valg' : 'Valgt (v)'}
-							</Button>
+							<AvvisKnapp
+								avvist={current.rating === -1}
+								onToggle={() => avvisOgGaaVidere(current)}
+							/>
+							<BeholdKnapp
+								valgt={current.flag && current.rating !== -1}
+								onToggle={() => beholdOgGaaVidere(current)}
+							/>
 						</div>
 						<span class="hint snarvei-hint">
 							x avviser, v flagger — begge går videre til neste bilde.
@@ -610,6 +617,11 @@
 	.merke.ok {
 		color: var(--ui-primary);
 		font-weight: 600;
+	}
+
+	.stor-status {
+		font-size: 0.85rem;
+		margin: 0;
 	}
 
 	.merke.duplikat {

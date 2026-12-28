@@ -183,7 +183,9 @@ fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
         fuji_core::SyncEvent::Connected { camera } => {
             println!("Koblet til: {camera}")
         }
-        fuji_core::SyncEvent::LocalFilePlaced { file, year, mappe } => {
+        fuji_core::SyncEvent::LocalFilePlaced {
+            file, year, mappe, ..
+        } => {
             println!("{file} → {year}/{project}/{mappe}/")
         }
         fuji_core::SyncEvent::DownloadProgress { file, done, total } => {
@@ -193,7 +195,7 @@ fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
                 let _ = std::io::stdout().flush();
             }
         }
-        fuji_core::SyncEvent::DownloadDone { file } => println!("\r{file} … ferdig"),
+        fuji_core::SyncEvent::DownloadDone { file, .. } => println!("\r{file} … ferdig"),
         fuji_core::SyncEvent::Skipped { file } => println!("{file} — finnes fra før, hoppet over"),
         fuji_core::SyncEvent::Uploaded { file, .. } => println!("  pushet {file}"),
         fuji_core::SyncEvent::UploadFailed { file, error } => {

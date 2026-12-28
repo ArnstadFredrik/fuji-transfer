@@ -202,7 +202,12 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             p.count = Some(count);
             p
         }
-        SyncEvent::LocalFilePlaced { file, year, mappe, sti } => {
+        SyncEvent::LocalFilePlaced {
+            file,
+            year,
+            mappe,
+            sti,
+        } => {
             let mut p = payload("local-file-placed");
             p.file = Some(file);
             p.year = Some(year);
@@ -861,17 +866,14 @@ pub fn run() {
             sync_running,
             default_dir
         ])
-        .register_asynchronous_uri_scheme_protocol(
-            "preview",
-            |_ctx, request, responder| {
-                // Asynkron variant: server-henting (ureq) og RAF-lesing
-                // skjer på egen tråd — synkron protokoll fryser main-tråden
-                // mens previews lastes.
-                std::thread::spawn(move || {
-                    responder.respond(preview_protocol(request));
-                });
-            },
-        )
+        .register_asynchronous_uri_scheme_protocol("preview", |_ctx, request, responder| {
+            // Asynkron variant: server-henting (ureq) og RAF-lesing
+            // skjer på egen tråd — synkron protokoll fryser main-tråden
+            // mens previews lastes.
+            std::thread::spawn(move || {
+                responder.respond(preview_protocol(request));
+            });
+        })
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
 }

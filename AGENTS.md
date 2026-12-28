@@ -16,6 +16,28 @@ Kortversjon: SHA-256 over hele filen (rå bytes, ingen normalisering,
 `POST /api/import/fil` og `hash`-feltet. Les api.md før du skriver
 opplastingskode — ikke gjenoppfinn kontrakten her.
 
+## Felles UI-pakke: @arnstadfredrik/bilde-ui
+
+Presentasjonskomponentene som skal være LIKE i begge appene
+(`ArSGruppe`, `Filterbar`, `StatusListe`/`StatusIkon`/`STATUS_TEKST`,
+`haptikk`, `FilStatus`/`FilFremdrift`) bor i
+`ui/`-biblioteket i bilde-inject-repoet og publiseres til GitHub
+Packages ved hver `v*`-tag. Dette repoet konsumerer dem derfra —
+IKKE kopier komponentene hit igjen.
+
+**Installasjon krever autentisering** (pakken er privat):
+
+1. `.npmrc` i repoet peker `@arnstadfredrik` på
+   `https://npm.pkg.github.com` med `_authToken=${NPM_TOKEN}`.
+2. Lokalt på Mac: `export NPM_TOKEN=<PAT med read:packages>` (f.eks.
+   `gh auth token` hvis tokenet ditt har pakke-tilgang) før `npm install`.
+3. CI (ci.yml) leser `NPM_TOKEN`-secreten — **den må settes i repoets
+   Settings → Secrets and variables → Actions før CI bygger grønt.**
+
+Endring av en delt komponent: gjør det i `ui/src/lib/` i
+bilde-inject-repoet, bump versjonen der, tag en release, og bump
+avhengigheten her.
+
 ## Struktur
 
 - `crates/fuji-sys` — FFI mot libfuji (C). Bygger `libfuji/` (submodule: libfuji + libpict + fp) statisk med `cc`. C-shim i `c/shim.c` implementerer frontend-hooks og layout-sikre accessorer — **repliker aldri C-struct-layout i Rust**; `PtpRuntime`/`PtpObjectInfo`/`PtpArray` er opake.

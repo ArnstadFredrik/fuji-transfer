@@ -1,13 +1,23 @@
-//! Lokale previews og bildeoppsett: RAF-ens innbygde JPEG-viewport (samme
-//! offset-utpakning som årsparseren), sidecar-lesing og bildeliste for
+//! Lokale previews og bildeoppsett: webp-previews med IDENTISK konvensjon
+//! som bilde-inject serveren (.preview/<fil>.webp, maks kant 1600, webp 82),
+//! RAF-ens innbygde JPEG-utpakning, sidecar-lesing og bildeliste for
 //! prosjektvisning av prosjekter som ikke er på serveren ennå.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
 use crate::sync::{classify, load_state};
 use crate::{BildeMeta, Error};
+
+/// Preview-konvensjoner — IDENTISKE med bilde-inject serveren
+/// (src/lib/server/library/preview.ts): samme mappe, navn, størrelse og
+/// kvalitet, slik at desktop og server deler samme .preview-filer.
+pub const PREVIEW_DIR: &str = ".preview";
+/// Største kant i webp-previews; bildet skaleres ned til å passe inne i denne.
+pub const PREVIEW_MAX_EDGE: u32 = 1600;
+/// Webp-kvalitet (0-100) for previews.
+pub const PREVIEW_QUALITY: f32 = 82.0;
 
 /// Finn den innebygde JPEG-en i en RAF: offset/lengde i headeren
 /// (big-endian u32 på 84/88), med SOI-sanity.
@@ -30,86 +40,102 @@ pub fn raf_jpeg_slice(bytes: &[u8]) -> Option<&[u8]> {
     Some(jpg)
 }
 
-/// Preview-bytes for en fil: RAF → innbygd JPEG; ellers filen selv
-/// (JPEG/PNG vises direkte i webviewen).
-/// Maks bredde/høyde for cachede previews — gallerikort og storvisning
-/// trenger aldri fullstendige megapiksler, og WebKit dekoder ellers hele
-/// bildet i minnet (800 RAF-previews = maskinen fryser).
-const PREVIEW_MAKS: u32 = 800;
+/// Preview-navn som serveren bruker: `<kilde-filnavn>.webp`.
+pub fn preview_navn(entry: &str) -> String {
+    format!("{entry}.webp")
+}
 
-/// Cached nedskalert preview: `<cache_dir>/<navn>-<størrelse>-<mtime>.jpg`.
-/// RAF-er returnerer den innebygde JPEG-en nedskalert; JPEG/PNG dekodes og
-/// skaleres; WebP/GIF serveres direkte (allerede små skjermfiler).
-pub fn preview_bytes(bilde: &Path, cache_dir: Option<&Path>) -> Result<(Vec<u8>, &'static str), Error> {
-    let data = std::fs::read(bilde)?;
-    let name = bilde
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+/// EXIF-orientering (tag 0x0112) fra en JPEG-buffer → image::Orientation.
+fn les_exif_orientering(jpg: &[u8]) -> Option<image::metadata::Orientation> {
+    let exif = exif::Reader::new()
+        .read_from_container(&mut std::io::Cursor::new(jpg))
+        .ok()?;
+    let felt = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?;
+    let v = felt.value.get_uint(0)?;
+    use image::metadata::Orientation as O;
+    Some(match v {
+        1 => O::NoTransforms,
+        2 => O::FlipHorizontal,
+        3 => O::Rotate180,
+        4 => O::FlipVertical,
+        5 => O::Rotate90FlipH,
+        6 => O::Rotate90,
+        7 => O::Rotate270FlipH,
+        8 => O::Rotate270,
+        _ => return None,
+    })
+}
 
-    // Råbilde: pakk ut den innebygde JPEG-en først
-    let kilde: Vec<u8> = if name.ends_with(".raf") {
+/// Genererer webp-preview for én fil i et prosjekt — samme semantikk som
+/// serverens `generatePreview`: eksisterende preview røres aldri, RAW-ens
+/// innebygde JPEG brukes som kilde, EXIF-rotasjon påføres, og bildet
+/// skaleres inn i PREVIEW_MAX_EDGE uten forstørrelse. Returnerer stien.
+pub fn generate_preview(
+    project_dir: &Path,
+    subfolder: &str,
+    entry: &str,
+) -> Result<PathBuf, Error> {
+    let preview_dir = project_dir.join(PREVIEW_DIR);
+    std::fs::create_dir_all(&preview_dir).map_err(|e| Error::Http(e.to_string()))?;
+    let target = preview_dir.join(preview_navn(entry));
+
+    // Tidlig exit: eksisterende preview røres aldri, og da skal heller ikke
+    // kilden dekodes (dyrt på store biblioteker).
+    if target.is_file() {
+        return Ok(target);
+    }
+
+    let source = project_dir.join(subfolder).join(entry);
+    let data = std::fs::read(&source).map_err(|e| Error::Http(e.to_string()))?;
+
+    // RAW: innebygd JPEG; ellers filen selv (HEIC/HEIF støttes ikke her)
+    let pixels: Vec<u8> = if classify(entry) == "raw" {
         raf_jpeg_slice(&data)
             .map(|j| j.to_vec())
-            .ok_or_else(|| Error::InvalidResponse("fant ikke innbygd JPEG i RAF-en"))?
+            .ok_or_else(|| Error::InvalidResponse("fant ikke innebygd JPEG i rafilen"))?
     } else {
         data
     };
 
-    // WebP/GIF: skjermfiler i praksis — serveres som de er
-    if name.ends_with(".webp") {
-        return Ok((kilde, "image/webp"));
-    }
-    if name.ends_with(".gif") {
-        return Ok((kilde, "image/gif"));
-    }
+    // Dekod med EXIF-orientering (serverens sharp .rotate() tilsvarer dette)
+    let orientering =
+        les_exif_orientering(&pixels).unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::load_from_memory(&pixels)
+        .map_err(|e| Error::Http(format!("kunne ikke dekode {entry}: {e}")))?;
+    img.apply_orientation(orientering);
 
-    // Disk-cache: nøkkel = navn + størrelse + mtime (endre fil → ny nøkkel)
-    let (cache_sti, _stoerrelse) = match cache_dir {
-        Some(cd) => {
-            let meta = bilde.metadata().map_err(|e| Error::Http(e.to_string()))?;
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            let base = name
-                .rsplit_once('.')
-                .map(|(b, _)| b.to_string())
-                .unwrap_or(name.clone());
-            let sti = cd.join(format!("{base}-{}-{mtime}.jpg", meta.len()));
-            (Some(sti), meta.len())
-        }
-        None => (None, 0),
-    };
-    if let Some(sti) = &cache_sti {
-        if let Ok(cached) = std::fs::read(sti) {
-            return Ok((cached, "image/jpeg"));
-        }
-    }
-
-    // Dekod og skaler (thumbnail er rask — ingen høy-presisjons-sampling)
-    let img = image::load_from_memory(&kilde)
-        .map_err(|e| Error::Http(format!("kunne ikke dekode {name}: {e}")))?;
-    let skalert = if img.width() > PREVIEW_MAKS || img.height() > PREVIEW_MAKS {
-        img.thumbnail(PREVIEW_MAKS, PREVIEW_MAKS)
+    // resize med fit:inside, withoutEnlargement
+    let skalert = if img.width() > PREVIEW_MAX_EDGE || img.height() > PREVIEW_MAX_EDGE {
+        img.thumbnail(PREVIEW_MAX_EDGE, PREVIEW_MAX_EDGE)
     } else {
         img
     };
 
-    let mut ut = Vec::new();
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut ut, 72);
-    encoder
-        .encode_image(&skalert)
-        .map_err(|e| Error::Http(format!("kunne ikke kode preview: {e}")))?;
+    let webp_data = webp::Encoder::from_image(&skalert)
+        .map_err(|e| Error::Http(format!("webp-encoder: {e}")))?
+        .encode(PREVIEW_QUALITY);
 
-    if let Some(sti) = cache_sti {
-        // Cache-skriving er best effort — feiler den serveres bildet likevel
-        let _ = std::fs::write(sti, &ut);
-    }
-    Ok((ut, "image/jpeg"))
+    // wx-semantikk: aldri overskriv en eksisterende preview (kappløp trygt)
+    let mut fil = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .map_err(|e| Error::Http(e.to_string()))?;
+    std::io::Write::write_all(&mut fil, &webp_data).map_err(|e| Error::Http(e.to_string()))?;
+    Ok(target)
+}
+
+/// Preview-bytes for en fil: finn/generer `.preview/<fil>.webp` og server den.
+/// `project_dir` er prosjektroten (`<rot>/<aar>/<prosjekt>`), `subfolder` er
+/// raw|bilde og `entry` filnavnet.
+pub fn preview_bytes(
+    project_dir: &Path,
+    subfolder: &str,
+    entry: &str,
+) -> Result<(Vec<u8>, &'static str), Error> {
+    let target = generate_preview(project_dir, subfolder, entry)?;
+    let data = std::fs::read(target).map_err(|e| Error::Http(e.to_string()))?;
+    Ok((data, "image/webp"))
 }
 
 /// Les rating/flag/tags fra en XMP-sidecar (vårt format fra sidecar.rs /
@@ -330,6 +356,33 @@ mod tests {
         let meta = les_sidecar_meta(&bilde).unwrap();
         assert_eq!(meta.rating, -1);
         assert!(!meta.flag);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn generate_preview_lager_webp_i_punkt_preview() {
+        let dir = std::env::temp_dir().join(format!("ft-genpreview-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bilde")).unwrap();
+
+        // Liten ekte JPEG (4x2 px) som kilde
+        let img = image::DynamicImage::new_rgb8(4, 2);
+        let mut jpg = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new(&mut jpg);
+        enc.encode_image(&img).unwrap();
+        std::fs::write(dir.join("bilde/DSCF0001.JPG"), &jpg).unwrap();
+
+        let sti = generate_preview(&dir, "bilde", "DSCF0001.JPG").unwrap();
+        assert_eq!(sti.file_name().unwrap(), "DSCF0001.JPG.webp");
+        assert!(sti.is_file());
+        // webp-magi: RIFF....WEBP
+        let data = std::fs::read(&sti).unwrap();
+        assert!(data.len() > 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP");
+
+        //Andre kall gjenbruker (ingen overskrivning): mtime uendret uansett —
+        // bare sjekk at kallet lykkes og peker på samme fil
+        let sti2 = generate_preview(&dir, "bilde", "DSCF0001.JPG").unwrap();
+        assert_eq!(sti, sti2);
 
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -99,18 +99,36 @@ fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Resp
             .body(Vec::new())
             .unwrap();
     }
-    // Disk-cache for nedskalerte previews: <rot>/.fuji-transfer/previews/
-    let cache_dir = match BIBLIOTEK_ROOT.lock().ok().and_then(|g| g.clone()) {
-        Some(rot) => Some(rot.join(".fuji-transfer").join("previews")),
-        None => None,
-    };
-    match fc::preview_bytes(&sti, cache_dir.as_deref()) {
-        Ok((data, mime)) => tauri::http::Response::builder()
-            .header("Content-Type", mime)
-            .header("Cache-Control", "private, max-age=3600")
-            .body(data)
-            .unwrap(),
-        Err(_) => tauri::http::Response::builder()
+    // webp-previews i .preview/ — identisk med serverens konvensjon
+    // (<prosjekt>/.preview/<fil>.webp): genereres ved behov og gjenbrukes.
+    let subfolder = sti
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().to_string());
+    let project_dir = sti
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_path_buf());
+    let entry = sti
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    match (project_dir, subfolder, entry) {
+        (Some(pdir), Some(sub), entry) if !entry.is_empty() => {
+            match fc::preview_bytes(&pdir, &sub, &entry) {
+                Ok((data, mime)) => tauri::http::Response::builder()
+                    .header("Content-Type", mime)
+                    .header("Cache-Control", "private, max-age=3600")
+                    .body(data)
+                    .unwrap(),
+                Err(_) => tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap(),
+            }
+        }
+        _ => tauri::http::Response::builder()
             .status(404)
             .body(Vec::new())
             .unwrap(),
@@ -945,11 +963,7 @@ pub fn sett_bakgrunnsjobb(dir: &Path, inject_url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn sett_bakgrunnsjobb_cmd(
-    enabled: bool,
-    dir: String,
-    inject_url: String,
-) -> Result<(), String> {
+fn sett_bakgrunnsjobb_cmd(enabled: bool, dir: String, inject_url: String) -> Result<(), String> {
     if !enabled {
         fjern_bakgrunnsjobb();
         return Ok(());
@@ -976,12 +990,8 @@ fn handter_push_all_args(args: &[String]) -> bool {
     let res = fc::push_all_pending(&dir, &url, &|ev| {
         let tekst = match &ev {
             fc::SyncEvent::Uploaded { file, .. } => Some(format!("pushet {file}")),
-            fc::SyncEvent::UploadFailed { file, error } => {
-                Some(format!("FEIL {file}: {error}"))
-            }
-            fc::SyncEvent::UploadSkipped { file, reason } => {
-                Some(format!("{file}: {reason}"))
-            }
+            fc::SyncEvent::UploadFailed { file, error } => Some(format!("FEIL {file}: {error}")),
+            fc::SyncEvent::UploadSkipped { file, reason } => Some(format!("{file}: {reason}")),
             _ => None,
         };
         if let Some(t) = tekst {

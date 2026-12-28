@@ -34,8 +34,13 @@ IKKE kopier komponentene hit igjen.
    `build`) laster `.env` automatisk via `scripts/with-env.sh`. Manuell
    `npm install` må kjøres gjennom samme laster:
    `sh scripts/with-env.sh npm install` (eller `npm run env:install`).
-3. CI (ci.yml) bruker workflow-ens egen `GITHUB_TOKEN` med
-   `packages: read`-permission — ingen PAT-secret nødvendig.
+3. CI (ci.yml) prøver `NPM_TOKEN`-secreten først (PAT med
+   read:packages); mangler den brukes workflow-ens `GITHUB_TOKEN` — da må
+   **fuji-transfer-repoet være lagt til under pakken sin «Actions
+   access»**: github.com/users/ArnstadFredrik/packages/npm/bilde-ui →
+   Package settings → Manage Actions access → legg til fuji-transfer
+   (Read). GitHub Packages svarer 404 (ikke 401) når auth mangler, så en
+   404 i CI betyr som regel dette.
 
 Endring av en delt komponent: gjør det i `ui/src/lib/` i
 bilde-inject-repoet, bump versjonen der, tag en release, og bump

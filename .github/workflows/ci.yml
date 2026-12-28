@@ -39,7 +39,11 @@ jobs:
           npm ci
           npm run build
         env:
-          NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # NPM_TOKEN (PAT med read:packages) vinner hvis den er satt;
+          # ellers workflow-ens GITHUB_TOKEN — da må fuji-transfer-repoet
+          # være lagt til under pakken sin «Actions access» i GitHub
+          # (bilde-inject-pakken er privat og bruker-eid).
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Bygg fujicli (protokollklient)
         run: cargo build --locked -p fujicli

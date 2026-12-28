@@ -19,7 +19,7 @@
 		stoppOpplastPolling,
 		type Bilde
 	} from '../appstate.svelte';
-	import { BildeGrid, BildeKort, BildeRating, Breadcrumbs, Filterbar, Merke, Tomt } from '@arnstadfredrik/bilde-ui';
+	import { BildeGrid, BildeKort, BildeRating, Breadcrumbs, Filterbar, Merke, StorVisningSkall, Tomt } from '@arnstadfredrik/bilde-ui';
 	import AvvisKnapp from './prosjekt/avvis-knapp.svelte';
 	import BeholdKnapp from './prosjekt/behold-knapp.svelte';
 
@@ -530,23 +530,9 @@
 	<DialogBackdrop />
 	<DialogContent class="storvisning">
 		{#if current}
-			<div class="storvisning-rad">
-				<div class="stor-bilde">
-					{#if current.src}
-						<img
-							src={current.src}
-							alt={current.file}
-							style="transform: rotate({current.rotasjon ?? 0}deg){(current.rotasjon ?? 0) %
-								180 !==
-							0
-								? ' scale(1.415)'
-								: ''}"
-						/>
-					{:else}
-						<span class="ingen-preview">Ingen preview for {current.file}</span>
-					{/if}
-				</div>
-				<div class="stor-panel">
+<StorVisningSkall src={current.src} alt={current.file} rotasjon={current.rotasjon ?? 0}>
+{#snippet panel()}
+<div class="stor-panel">
 					<DialogTitle class="stor-tittel">{current.file}</DialogTitle>
 					<p class="hint">
 						{current.subfolder} · bilde {viewerIndex + 1} av {synlige.length}
@@ -620,9 +606,10 @@
 							Neste
 							<ChevronRightIcon aria-hidden="true" size={14} />
 						</Button>
-					</div>
-				</div>
-			</div>
+						</div>
+						</div>
+						{/snippet}
+						</StorVisningSkall>
 		{/if}
 	</DialogContent>
 </Dialog>
@@ -695,69 +682,6 @@
 		padding: 0.5rem;
 		text-align: center;
 		word-break: break-all;
-	}
-
-	:global(.storvisning) {
-		width: min(64rem, calc(100vw - 3rem));
-		max-height: calc(100vh - 3rem);
-	}
-
-	.storvisning-rad {
-		display: flex;
-		gap: 1rem;
-		flex-wrap: wrap;
-	}
-
-	.stor-bilde {
-		flex: 1.6;
-		min-width: min(20rem, 100%);
-		display: grid;
-		place-items: center;
-		background: var(--ui-muted);
-		border-radius: var(--ui-radius);
-		overflow: hidden;
-		max-height: calc(100vh - 8rem);
-	}
-
-	.stor-bilde img {
-		max-width: 100%;
-		max-height: calc(100vh - 9rem);
-		object-fit: contain;
-		transition: transform 0.15s ease;
-	}
-
-	.stor-panel {
-		flex: 1;
-		min-width: min(14rem, 100%);
-		display: flex;
-		flex-direction: column;
-		gap: 0.9rem;
-	}
-
-	:global(.stor-tittel) {
-		font-size: 1rem;
-		margin: 0;
-	}
-
-	.felt {
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-	}
-
-	.felt-leder {
-		font-size: 0.75rem;
-		text-transform: uppercase;
-		letter-spacing: 0.08em;
-		color: var(--ui-muted-foreground);
-	}
-
-	.snarvei-hint {
-		font-size: 0.72rem;
-	}
-
-	.stor-knapper {
-		margin-top: 0.4rem;
 	}
 
 	:global(button.liten) {

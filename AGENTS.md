@@ -34,8 +34,8 @@ IKKE kopier komponentene hit igjen.
    `build`) laster `.env` automatisk via `scripts/with-env.sh`. Manuell
    `npm install` må kjøres gjennom samme laster:
    `sh scripts/with-env.sh npm install` (eller `npm run env:install`).
-3. CI (ci.yml) leser `NPM_TOKEN`-secreten — **den må settes i repoets
-   Settings → Secrets and variables → Actions før CI bygger grønt.**
+3. CI (ci.yml) bruker workflow-ens egen `GITHUB_TOKEN` med
+   `packages: read`-permission — ingen PAT-secret nødvendig.
 
 Endring av en delt komponent: gjør det i `ui/src/lib/` i
 bilde-inject-repoet, bump versjonen der, tag en release, og bump

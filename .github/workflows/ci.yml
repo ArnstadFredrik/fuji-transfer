@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+# npm ci henter den private @arnstadfredrik/bilde-ui-pakken fra
+# GitHub Packages — workflow-ens egen GITHUB_TOKEN med packages: read
+# autentiserer (ingen PAT-secret nødvendig for samme eier).
+permissions:
+  contents: read
+  packages: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -32,7 +39,7 @@ jobs:
           npm ci
           npm run build
         env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Bygg fujicli (protokollklient)
         run: cargo build --locked -p fujicli

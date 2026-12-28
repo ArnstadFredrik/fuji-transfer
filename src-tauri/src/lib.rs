@@ -838,6 +838,163 @@ async fn hent_duplikater(inject_url: String) -> Result<serde_json::Value, String
     .map_err(|e| format!("trådfeil: {e}"))?
 }
 
+/* ---------------- bakgrunnsopplasting (LaunchAgent) ---------------- */
+
+/// Prøver å finne hjemmemappen (fallback til /Users/<user> er unødvendig —
+/// HOME er alltid satt i LaunchAgents-kontekst via skriptet).
+fn hjem() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()))
+}
+
+pub const AGENT_LABEL: &str = "xyz.fujitransfer.push";
+pub const AGENT_PLIST: &str = "Library/LaunchAgents/xyz.fujitransfer.push.plist";
+pub const AGENT_SKRIPT: &str = ".fuji-transfer/push-all.sh";
+
+fn agent_plist_sti() -> PathBuf {
+    hjem().join(AGENT_PLIST)
+}
+
+/// Fjern LaunchAgent (unload + slett plist). Idempotent.
+pub fn fjern_bakgrunnsjobb() {
+    let plist = agent_plist_sti();
+    if plist.exists() {
+        let _ = std::process::Command::new("launchctl")
+            .args(["unload", "-w", &plist.to_string_lossy()])
+            .output();
+        let _ = std::fs::remove_file(&plist);
+    }
+}
+
+/// Sett opp LaunchAgent som kjører `--push-all` hvert 5. minutt når appen
+/// er lukket (skriptet hopper over når appen kjører, og bruker mkdir-lås
+/// så aldrige overlapper).
+pub fn sett_bakgrunnsjobb(dir: &Path, inject_url: &str) -> Result<(), String> {
+    let bin = std::env::current_exe().map_err(|e| e.to_string())?;
+    let skript = hjem().join(AGENT_SKRIPT);
+    std::fs::create_dir_all(skript.parent().unwrap()).map_err(|e| e.to_string())?;
+
+    let skript_innhold = format!(
+        "#!/bin/bash\n\
+         # Bakgrunnsopplasting: pusher uopplastede filer til bilde-inject.\n\
+         # Hopper over hvis appen kjorer (app og jobb skal ikke presse samtidig).\n\
+         pgrep -x fuji-transfer >/dev/null 2>&1 && exit 0\n\
+         # mkdir-las (portabel lock — macOS har ikke flock(1))\n\
+         LAS=\"$HOME/.fuji-transfer/push-all.lock\"\n\
+         mkdir \"$LAS\" 2>/dev/null || exit 0\n\
+         trap 'rmdir \"$LAS\" 2>/dev/null' EXIT\n\
+         exec '{bin}' --push-all '{dir}' '{url}'\n",
+        bin = bin.to_string_lossy(),
+        dir = dir.to_string_lossy(),
+        url = inject_url.replace('\'', ""),
+    );
+    std::fs::write(&skript, skript_innhold).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(&skript, std::fs::Permissions::from_mode(0o755));
+    }
+
+    let plist = agent_plist_sti();
+    if let Some(parent) = plist.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let logg = hjem().join(".fuji-transfer/push-all.log");
+    let plist_innhold = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         \t<key>Label</key><string>{label}</string>\n\
+         \t<key>ProgramArguments</key>\n\
+         \t<array>\n\
+         \t\t<string>/bin/bash</string>\n\
+         \t\t<string>{skript}</string>\n\
+         \t</array>\n\
+         \t<key>StartInterval</key><integer>300</integer>\n\
+         \t<key>RunAtLoad</key><false/>\n\
+         \t<key>StandardOutPath</key><string>{logg}</string>\n\
+         \t<key>StandardErrorPath</key><string>{logg}</string>\n\
+         </dict>\n\
+         </plist>\n",
+        label = AGENT_LABEL,
+        skript = skript.to_string_lossy(),
+        logg = logg.to_string_lossy(),
+    );
+    std::fs::write(&plist, plist_innhold).map_err(|e| e.to_string())?;
+
+    // Gjen-installasjon: unload (stille) først, så load
+    let _ = std::process::Command::new("launchctl")
+        .args(["unload", "-w", &plist.to_string_lossy()])
+        .output();
+    let ut = std::process::Command::new("launchctl")
+        .args(["load", "-w", &plist.to_string_lossy()])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !ut.status.success() {
+        return Err(format!(
+            "launchctl load feilet: {}",
+            String::from_utf8_lossy(&ut.stderr)
+        ));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn sett_bakgrunnsjobb_cmd(
+    enabled: bool,
+    dir: String,
+    inject_url: String,
+) -> Result<(), String> {
+    if !enabled {
+        fjern_bakgrunnsjobb();
+        return Ok(());
+    }
+    if dir.trim().is_empty() || inject_url.trim().is_empty() {
+        return Err("Både biblioteksrot og server-URL må være satt".into());
+    }
+    sett_bakgrunnsjobb(&expand_dir(&dir), inject_url.trim())
+}
+
+#[tauri::command]
+fn bakgrunnsjobb_aktiv() -> bool {
+    agent_plist_sti().exists()
+}
+
+/// Håndter `--push-all` (bakgrunnsjobben): push alle uopplastede filer og
+/// returner true hvis programmet skal avslutte uten å starte GUI-et.
+fn handter_push_all_args(args: &[String]) -> bool {
+    if args.len() < 4 || args[1] != "--push-all" {
+        return false;
+    }
+    let dir = expand_dir(&args[2]);
+    let url = args[3].clone();
+    let res = fc::push_all_pending(&dir, &url, &|ev| {
+        let tekst = match &ev {
+            fc::SyncEvent::Uploaded { file, .. } => Some(format!("pushet {file}")),
+            fc::SyncEvent::UploadFailed { file, error } => {
+                Some(format!("FEIL {file}: {error}"))
+            }
+            fc::SyncEvent::UploadSkipped { file, reason } => {
+                Some(format!("{file}: {reason}"))
+            }
+            _ => None,
+        };
+        if let Some(t) = tekst {
+            println!("{t}");
+        }
+    });
+    match res {
+        Ok((pushet, feilet)) => {
+            println!("push-all ferdig: {pushet} pushet, {feilet} feilet");
+        }
+        Err(e) => {
+            eprintln!("push-all feilet: {e}");
+            std::process::exit(1);
+        }
+    }
+    true
+}
+
 #[tauri::command]
 fn sync_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
@@ -857,6 +1014,13 @@ fn default_dir() -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Bakgrunnsjobben kjører samme binær headless: `fuji-transfer --push-all
+    // <dir> <url>` pusher alle uopplastede filer og avslutter uten GUI.
+    let args: Vec<String> = std::env::args().collect();
+    if handter_push_all_args(&args) {
+        return;
+    }
+
     tauri::Builder::default()
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -887,6 +1051,8 @@ pub fn run() {
             server_roter,
             cancel_sync,
             sync_running,
+            sett_bakgrunnsjobb_cmd,
+            bakgrunnsjobb_aktiv,
             default_dir
         ])
         .register_asynchronous_uri_scheme_protocol("preview", |_ctx, request, responder| {
@@ -897,6 +1063,16 @@ pub fn run() {
                 responder.respond(preview_protocol(request));
             });
         })
-        .run(tauri::generate_context!())
-        .expect("error while building tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // Dev-serveren fjerner bakgrunnsjobben ved stop — ellers hoper
+            // det opp overlappende jobber mellom dev-runder. Release-builden
+            // beholder jobben (den er jo meningen når appen er lukket).
+            if let tauri::RunEvent::Exit = event {
+                if cfg!(debug_assertions) {
+                    fjern_bakgrunnsjobb();
+                }
+            }
+        });
 }

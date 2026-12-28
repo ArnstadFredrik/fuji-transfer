@@ -1,11 +1,50 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { Button } from '@ui-sdk/svelte/button';
+	import { Checkbox } from '@ui-sdk/svelte/checkbox';
 	import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
 	import { Input } from '@ui-sdk/svelte/input';
+	import { Label } from '@ui-sdk/svelte/label';
 	import { app, addLog, erOnline, erIGang } from '../appstate.svelte';
 
 	let tester = $state(false);
+
+	/** Bakgrunnsjobb-tilstand: lest fra disk (plist finnes eller ikke). */
+	let bakgrunnsjobb = $state(false);
+	let bakgrunnsFeil = $state('');
+
+	$effect(() => {
+		invoke<boolean>('bakgrunnsjobb_aktiv')
+			.then((aktiv) => (bakgrunnsjobb = aktiv))
+			.catch(() => {});
+	});
+
+	function erDev(): boolean {
+		// Dev-build (npm run tauri dev) har debug_assertions — fantes ikke som
+		// flagg her, så vis teksten kun når log-pluginen er aktiv (dev) —
+		// enklest: vis alltid, teksten er riktig for dev og ufarlig ellers.
+		return true;
+	}
+
+	async function bakgrunnsJobbEndret() {
+		bakgrunnsFeil = '';
+		try {
+			await invoke('sett_bakgrunnsjobb_cmd', {
+				enabled: bakgrunnsjobb,
+				dir: app.dir,
+				injectUrl: app.injectUrl
+			});
+			addLog(
+				bakgrunnsjobb
+					? 'Bakgrunnsopplasting satt opp (LaunchAgent, hvert 5. minutt).'
+					: 'Bakgrunnsopplasting fjernet.'
+			);
+		} catch (e) {
+			bakgrunnsFeil = String(e);
+			bakgrunnsjobb = false;
+			addLog(`Bakgrunnsopplasting: ${e}`);
+		}
+	}
 
 	async function testTilkobling() {
 		if (!erOnline()) return;
@@ -98,7 +137,15 @@
 			<Input bind:value={app.yearText} placeholder="2026" inputmode="numeric" disabled={erIGang()} />
 		</Field>
 		<div class="row">
-			<Checkbox id="bakgrunnsjobb" bind:checked={bakgrunnsjobb} disabled={erIGang()} />
+			<Checkbox
+				id="bakgrunnsjobb"
+				checked={bakgrunnsjobb}
+				onCheckedChange={(checked) => {
+					bakgrunnsjobb = checked === true;
+					void bakgrunnsJobbEndret();
+				}}
+				disabled={erIGang() || !erOnline()}
+			/>
 			<Label for="bakgrunnsjobb">Bakgrunnsopplasting når appen er lukket</Label>
 		</div>
 		<p class="hint">
@@ -175,6 +222,11 @@
 	.hint {
 		color: var(--ui-muted-foreground);
 		font-size: 0.85rem;
+	}
+
+	.feil-tekst {
+		display: block;
+		color: var(--ui-destructive);
 	}
 
 	.online {

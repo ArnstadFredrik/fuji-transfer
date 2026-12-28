@@ -48,6 +48,9 @@
 		) ?? null
 	);
 	let bilderKilde = $state<'server' | 'lokal'>('lokal');
+	/** Nøkler (subfolder/file) for bildene som ligger lokalt — brukes til
+	 * å skille lokale fra server-only bilder i utfyllingen. */
+	let lokaleNokler = $state<Set<string>>(new Set());
 
 	const kanVise = $derived(
 		app.detalj !== null && (lokalKopi !== null || (app.detalj.onServer && erOnline()))
@@ -82,6 +85,45 @@
 		return `preview://localhost/?url=${encodeURIComponent(url)}`;
 	}
 
+	/** Server-bildene som ikke ligger lokalt, legges til fortløpende
+	 * (async — appen er allerede brukbar med lokale previews). */
+	async function fyllUtFraServer() {
+		if (!app.detalj) return;
+		const kanal = new Channel<Bilde>();
+		kanal.onmessage = (b) => {
+			const nokkel = `${b.subfolder}/${b.file}`;
+			if (lokaleNokler.has(nokkel)) {
+				// Finnes lokalt — bare duplikat-info kan komme fra serveren
+				const eksisterende = bilder.find(
+					(x) => `${x.subfolder}/${x.file}` === nokkel
+				);
+				if (eksisterende && b.duplikatAv && !eksisterende.duplikatAv) {
+					eksisterende.duplikatAv = b.duplikatAv;
+				}
+				return;
+			}
+			bilder.push({
+				file: b.file,
+				subfolder: b.subfolder,
+				raw: b.raw,
+				rating: b.rating,
+				flag: b.flag,
+				tags: b.tags,
+				rotasjon: b.rotasjon ?? 0,
+				src: serverPreviewUrl(b),
+				duplikatAv: b.duplikatAv ?? null,
+				kilde: 'server',
+				opplastet: true
+			});
+		};
+		await invoke<number>('hent_server_bilder', {
+			injectUrl: app.injectUrl,
+			year: app.detalj.year,
+			project: app.detalj.name,
+			onBilde: kanal
+		});
+	}
+
 	async function hentBilder() {
 		if (!app.detalj) return;
 		laster = true;
@@ -89,7 +131,20 @@
 		bilder = [];
 		viewerApen = false;
 		try {
-			if (app.detalj.onServer && erOnline()) {
+			if (lokalKopi) {
+				// LOKAL FØRST: bildene ligger på disken — lokale previews er
+				// umiddelbare og hentes fra disk, ikke over nett.
+				bilderKilde = 'lokal';
+				bilder = await hentLokaleBilder();
+				lokaleNokler = new Set(bilder.map((b) => `${b.subfolder}/${b.file}`));
+				// Server-bilder som ikke ligger lokalt (og duplikat-info) hentes
+				// async i bakgrunnen og legges til fortløpende
+				if (app.detalj.onServer && erOnline()) {
+					fyllUtFraServer()
+						.catch((e) => addLog(`Kunne ikke hente server-bilder: ${e}`))
+						.finally(() => (laster = false));
+				}
+			} else if (app.detalj.onServer && erOnline()) {
 				bilderKilde = 'server';
 				// Rust sender hvert bilde via Channel idet NDJSON-linjen
 				// ankommer — grid-et bygges fortløpende uten å blokkere
@@ -131,28 +186,6 @@
 		} finally {
 			laster = false;
 		}
-	}
-
-	async function hentServerBilder(): Promise<GalleriBilde[]> {
-		if (!app.detalj) return [];
-		const data = await invoke<Bilde[]>('hent_server_bilder', {
-			injectUrl: app.injectUrl,
-			year: app.detalj.year,
-			project: app.detalj.name
-		});
-		return data.map((b) => ({
-			file: b.file,
-			subfolder: b.subfolder,
-			raw: b.raw,
-			rating: b.rating,
-			flag: b.flag,
-			tags: b.tags,
-			rotasjon: b.rotasjon ?? 0,
-			src: serverPreviewUrl(b),
-			duplikatAv: b.duplikatAv ?? null,
-			kilde: 'server',
-			opplastet: true
-		}));
 	}
 
 	async function hentLokaleBilder(): Promise<GalleriBilde[]> {

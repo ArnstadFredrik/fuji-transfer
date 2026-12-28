@@ -19,7 +19,8 @@ pub mod sync;
 pub use ar::{year_from_file, year_from_mtime, year_from_ptp_date, year_from_unix};
 pub use hash::sha256_fil;
 pub use preview::{
-    les_sidecar_meta, list_prosjekt_bilder, mark_uploaded_file, preview_bytes, LokalBilde,
+    generer_previews_prosjekt, les_sidecar_meta, list_prosjekt_bilder, mark_uploaded_file,
+    preview_bytes, LokalBilde, PreviewFremdrift,
 };
 pub use sidecar::{oppdater_sidecar, sidecar_path, unescape_xml, BildeMeta};
 pub use sync::{

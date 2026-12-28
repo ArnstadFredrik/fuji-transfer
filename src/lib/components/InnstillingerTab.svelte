@@ -12,7 +12,10 @@
 		addLog,
 		erOnline,
 		erIGang,
-		lasterOppNaa
+		lasterOppNaa,
+		opplastStatus,
+		startOpplastPolling,
+		stoppOpplastPolling
 	} from '../appstate.svelte';
 
 	const sider: Innstillingsside[] = [
@@ -35,6 +38,17 @@
 		invoke<boolean>('bakgrunnsjobb_aktiv')
 			.then((aktiv) => (bakgrunnsjobb = aktiv))
 			.catch(() => {});
+	});
+
+	/** Prosjekter som er delvis opplastet — vises i Jobber-fanen. */
+	const delvisOpplast = $derived(
+		opplastStatus.filter((s) => s.opplastet > 0 && s.opplastet < s.total)
+	);
+
+	// Poll opplastingsstatus mens Innstillinger er åpen
+	$effect(() => {
+		startOpplastPolling();
+		return () => stoppOpplastPolling();
 	});
 
 	function erDev(): boolean {
@@ -208,6 +222,21 @@
 					({lasterOppNaa()!.prosent} %)
 				</p>
 			{/if}
+			{#if delvisOpplast.length > 0}
+				<ul class="opplast-liste">
+					{#each delvisOpplast as s (s.prosjekt)}
+						<li>
+							<span>{s.prosjekt}</span>
+							<span class="opplast-tall">
+								⇧ {s.opplastet}/{s.total}
+								({Math.round((s.opplastet * 100) / Math.max(1, s.total))} %)
+							</span>
+						</li>
+					{/each}
+				</ul>
+			{:else if !lasterOppNaa()}
+				<p class="hint">Alt er lastet opp.</p>
+			{/if}
 			{#if app.jobber.length > 0}
 				<ul class="jobbeliste">
 					{#each app.jobber as jobb (jobb.id)}
@@ -327,6 +356,27 @@
 		color: var(--ui-primary);
 		font-weight: 600;
 		font-size: 0.85rem;
+	}
+
+	.opplast-liste {
+		list-style: none;
+		margin: 0 0 0.75rem;
+		padding: 0;
+		display: grid;
+		gap: 0.35rem;
+		font-size: 0.85rem;
+	}
+
+	.opplast-liste li {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+
+	.opplast-tall {
+		color: var(--ui-primary);
+		font-weight: 600;
+		white-space: nowrap;
 	}
 
 	.jobbeliste {

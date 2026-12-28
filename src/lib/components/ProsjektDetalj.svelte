@@ -9,7 +9,16 @@
 	} from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
-	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
+	import {
+		app,
+		addLog,
+		erOnline,
+		prosjektUrl,
+		opplastStatus,
+		startOpplastPolling,
+		stoppOpplastPolling,
+		type Bilde
+	} from '../appstate.svelte';
 	import { BildeGrid, BildeKort, BildeRating, Breadcrumbs, Filterbar, Merke, Tomt } from '@arnstadfredrik/bilde-ui';
 	import AvvisKnapp from './prosjekt/avvis-knapp.svelte';
 	import BeholdKnapp from './prosjekt/behold-knapp.svelte';
@@ -33,6 +42,10 @@
 	let bilder = $state<GalleriBilde[]>([]);
 	let laster = $state(false);
 	let feiltekst = $state('');
+	/** Preview-filer med ferdig webp i .preview/ — animeres inn etterhvert. */
+	let previewKlar = $state<Set<string>>(new Set());
+	/** Kort i (eller nær) viewporten — bare disse laster preview. */
+	let iVindu = $state<Set<string>>(new Set());
 	// Filterbar (kopiert fra bilde-inject)
 	let minRating = $state(0);
 	let flagModus = $state<'alle' | 'flagget' | 'uflagget'>('alle');
@@ -67,6 +80,76 @@
 		})
 	);
 	const current = $derived(synlige[viewerIndex] ?? null);
+
+	// Opplastingsstatus for dette prosjektet (poll — dekker også
+	// bakgrunnsjobben som kjører utenfor appen)
+	const prosjektOpplast = $derived(
+		app.detalj
+			? opplastStatus.find(
+					(s) => s.prosjekt === app.detalj!.name && (s.year === null || s.year === app.detalj!.year)
+				) ?? null
+			: null
+	);
+
+	// Poll opplastingsstatus mens visningen lever
+	$effect(() => {
+		startOpplastPolling();
+		return () => stoppOpplastPolling();
+	});
+
+	function nokkel(b: { subfolder: string; file: string }): string {
+		return `${b.subfolder}/${b.file}`;
+	}
+
+	/** IntersectionObserver: bare kort i vinduet (+ ~2 rader margin) lastes;
+	 * når kortet glir langt ut av vinduet avbrytes innlastingen (src null). */
+	function vinduAksjon(node: HTMLElement, nok: string) {
+		const io = new IntersectionObserver(
+			(entries) => {
+				for (const e of entries) {
+					if (e.isIntersecting) iVindu.add(nok);
+					else iVindu.delete(nok);
+				}
+			},
+			{ rootMargin: '75% 0px 75% 0px' }
+		);
+		io.observe(node);
+		return {
+			destroy() {
+				io.disconnect();
+				iVindu.delete(nok);
+			}
+		};
+	}
+
+	/** src settes kun for kort i vinduet, og (lokale) bare når previewen
+	 * er klar — da animeres bildet inn. De første 12 er eager. */
+	function visSrc(b: GalleriBilde, index: number): string | null {
+		if (index >= 12 && !iVindu.has(nokkel(b))) return null;
+		if (b.kilde === 'lokal' && !previewKlar.has(nokkel(b))) return null;
+		return b.src;
+	}
+
+	/** Bakgrunnsgenerering av webp-previews: hvert event (også ferdige fra
+	 * før) låser opp kortet og animerer det inn. */
+	function genererPreviewsBakgrunn() {
+		if (!app.detalj || !app.dir) return;
+		previewKlar = new Set();
+		const kanal = new Channel<{
+			file: string;
+			subfolder: string;
+			indeks: number;
+			total: number;
+			opprettet: boolean;
+		}>();
+		kanal.onmessage = (f) => previewKlar.add(`${f.subfolder}/${f.file}`);
+		invoke<number>('generer_previews', {
+			dir: app.dir,
+			year: app.detalj.year,
+			project: app.detalj.name,
+			onFerdig: kanal
+		}).catch((e) => addLog(`Preview-generering feilet: ${e}`));
+	}
 
 	// Holder viewer-indeksen i fanget når filteret endres
 	$effect(() => {
@@ -137,6 +220,9 @@
 				bilderKilde = 'lokal';
 				bilder = await hentLokaleBilder();
 				lokaleNokler = new Set(bilder.map((b) => `${b.subfolder}/${b.file}`));
+				// Previews genereres async i bakgrunnen — kortene animerer inn
+				// efterhvert som webp-filene blir klare
+				genererPreviewsBakgrunn();
 				// Server-bilder som ikke ligger lokalt (og duplikat-info) hentes
 				// async i bakgrunnen og legges til fortløpende
 				if (app.detalj.onServer && erOnline()) {
@@ -393,6 +479,12 @@
 	{:else}
 		<div class="row verktoy">
 			<Filterbar bind:minRating bind:flagModus bind:visAvviste bind:kunRaw />
+			{#if prosjektOpplast && prosjektOpplast.opplastet < prosjektOpplast.total}
+				<p class="badge laster" role="status">
+					⇧ Laster opp: {prosjektOpplast.opplastet}/{prosjektOpplast.total}
+					({Math.round((prosjektOpplast.opplastet * 100) / Math.max(1, prosjektOpplast.total))} %)
+				</p>
+			{/if}
 			<span class="hint">
 				{synlige.length} av {bilder.length} vist ·
 				{bilderKilde === 'lokal' ? 'lokale previews' : 'previews fra serveren'} ·
@@ -401,16 +493,17 @@
 		</div>
 		<BildeGrid>
 			{#each synlige as b, index (b.subfolder + '/' + b.file)}
-				<BildeKort
-					filnavn={b.file}
-					src={b.src}
-					avvist={b.rating === -1}
-					valgt={b.flag}
-					eager={index < 12}
-					filnavnKlasse={b.raw ? 'raafil' : ''}
-					onAapne={() => apneStorvisning(index)}
-				>
-					{#snippet meta()}
+				<div class="kort-celle" use:vinduAksjon={nokkel(b)}>
+					<BildeKort
+						filnavn={b.file}
+						src={visSrc(b, index)}
+						avvist={b.rating === -1}
+						valgt={b.flag}
+						eager={index < 12}
+						filnavnKlasse={b.raw ? 'raafil' : ''}
+						onAapne={() => apneStorvisning(index)}
+					>
+						{#snippet meta()}
 						{#if b.rating === -1}
 							<Merke variant="feil">Avvist</Merke>
 						{:else}
@@ -425,7 +518,8 @@
 							<Merke variant="advarsel" ikon={CopyIcon} title={`Samme innhold finnes også: ${b.duplikatAv}`}>Duplikat</Merke>
 						{/if}
 					{/snippet}
-				</BildeKort>
+					</BildeKort>
+				</div>
 			{/each}
 		</BildeGrid>
 	{/if}
@@ -684,4 +778,33 @@
 		color: var(--ui-muted-foreground);
 		font-size: 0.8rem;
 	}
+	.kort-celle {
+		min-width: 0;
+	}
+
+	/* Bilder animeres inn idet previewen blir klar (src settes) */
+	.kort-celle :global(img) {
+		animation: bilde-inn 0.4s ease;
+	}
+
+	@keyframes bilde-inn {
+		from {
+			opacity: 0;
+		}
+		to {
+			opacity: 1;
+		}
+	}
+
+	.badge.laster {
+		margin: 0;
+		padding: 0.3rem 0.6rem;
+		border: 1px solid var(--ui-primary);
+		border-radius: var(--ui-radius);
+		color: var(--ui-primary);
+		font-weight: 600;
+		font-size: 0.8rem;
+		white-space: nowrap;
+	}
+
 </style>

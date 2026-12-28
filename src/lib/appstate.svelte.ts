@@ -1,5 +1,7 @@
 // Delt app-tilstand for alle faner (Svelte 5 runes).
 
+import { invoke } from '@tauri-apps/api/core';
+
 export type Phase =
 	| 'idle'
 	| 'waiting'
@@ -236,4 +238,42 @@ export function injectBase(): string {
 /** Server-URL for et prosjekts bilder/preview/meta. */
 export function prosjektUrl(year: number, name: string, hva: string): string {
 	return `${injectBase()}/prosjekt/${year}/${encodeURIComponent(name)}/${hva}`;
+}
+
+/** Opplastingsstatus per prosjekt (fra state.json, poll hvert 10. sekund).
+ * Dekker også opplasting som kjører i bakgrunnsjobben UTENFOR appen —
+ * currentFiles fanger bare opplasting appen selv gjør. */
+export type OpplastRad = {
+	prosjekt: string;
+	year: number | null;
+	total: number;
+	opplastet: number;
+};
+export const opplastStatus: OpplastRad[] = $state([]);
+let opplastTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Én manuell poll av opplastingsstatusen. */
+export async function pollOpplasting(): Promise<void> {
+	if (!app.dir) return;
+	try {
+		const nye = await invoke<OpplastRad[]>('hent_opplasting_status', { dir: app.dir });
+		opplastStatus.splice(0, opplastStatus.length, ...nye);
+	} catch {
+		// stille — viser forrige status
+	}
+}
+
+/** Start polling (idempotent) — brukes av prosjektvisning og Innstillinger. */
+export function startOpplastPolling(): void {
+	if (opplastTimer) return;
+	pollOpplasting();
+	opplastTimer = setInterval(pollOpplasting, 10_000);
+}
+
+/** Stopp polling (kalles når visningen rives ned). */
+export function stoppOpplastPolling(): void {
+	if (opplastTimer) {
+		clearInterval(opplastTimer);
+		opplastTimer = null;
+	}
 }

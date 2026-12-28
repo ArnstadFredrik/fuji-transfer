@@ -138,6 +138,65 @@ pub fn preview_bytes(
     Ok((data, "image/webp"))
 }
 
+/// Fremdrift per generert preview (eksisterende røres og telles også).
+#[derive(Serialize, Clone)]
+pub struct PreviewFremdrift {
+    pub file: String,
+    pub subfolder: String,
+    pub indeks: usize,
+    pub total: usize,
+    pub opprettet: bool,
+}
+
+/// Genererer webp-previews for alle bilder i raw/ og bilde/ under et prosjekt,
+/// sortert, med callback per fil (også for ferdige — frontend animerer dem inn).
+/// Eksisterende previews røres aldri. Returnerer total antall.
+pub fn generer_previews_prosjekt(
+    project_dir: &Path,
+    mut on_ferdig: impl FnMut(PreviewFremdrift),
+) -> usize {
+    let mut filer: Vec<(String, String)> = Vec::new();
+    for sub in ["raw", "bilde"] {
+        let mut navn: Vec<String> = match std::fs::read_dir(project_dir.join(sub)) {
+            Ok(rd) => rd
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| !n.starts_with('.') && !n.ends_with(".xmp"))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        navn.sort();
+        filer.extend(navn.into_iter().map(|n| (n, sub.to_string())));
+    }
+    let total = filer.len();
+    for (i, (navn, sub)) in filer.iter().enumerate() {
+        let fantes = project_dir
+            .join(PREVIEW_DIR)
+            .join(preview_navn(navn))
+            .is_file();
+        if !fantes {
+            let _ = generate_preview(project_dir, sub, navn);
+        }
+        on_ferdig(PreviewFremdrift {
+            file: navn.clone(),
+            subfolder: sub.clone(),
+            indeks: i + 1,
+            total,
+            opprettet: !fantes,
+        });
+    }
+    total
+}
+
+/// Best-effort bakgrunnsgenerering etter import — egen tråd, ingen events,
+/// feiler stille (previews generes ellers ved behov i protokollen).
+pub fn generer_previews_bg(project_dir: &Path) {
+    let dir = project_dir.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = generer_previews_prosjekt(&dir, |_| {});
+    });
+}
+
 /// Les rating/flag/tags fra en XMP-sidecar (vårt format fra sidecar.rs /
 /// bilde-inject). None hvis sidecaren mangler eller ikke lar seg lese.
 pub fn les_sidecar_meta(bilde: &Path) -> Option<BildeMeta> {

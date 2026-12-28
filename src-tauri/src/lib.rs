@@ -101,6 +101,34 @@ fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Resp
     }
     // webp-previews i .preview/ — identisk med serverens konvensjon
     // (<prosjekt>/.preview/<fil>.webp): genereres ved behov og gjenbrukes.
+    // Samtidighetsgrense: maks 8 parallelle preview-genereringer, ellers
+    // kan mange samtidige img-forespørsler starte like mange dekodetråder.
+    const MAKS_PARALLELE: usize = 8;
+    static PREVIEW_KOE: std::sync::OnceLock<
+        std::sync::Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
+    > = std::sync::OnceLock::new();
+    let ko = PREVIEW_KOE.get_or_init(|| {
+        std::sync::Arc::new((std::sync::Mutex::new(0usize), std::sync::Condvar::new()))
+    });
+    {
+        let (lock, cvar) = &**ko;
+        let mut teller = lock.lock().unwrap();
+        while *teller >= MAKS_PARALLELE {
+            teller = cvar.wait(teller).unwrap();
+        }
+        *teller += 1;
+    }
+    struct SlippKo(std::sync::Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>);
+    impl Drop for SlippKo {
+        fn drop(&mut self) {
+            let (lock, cvar) = &*self.0;
+            let mut teller = lock.lock().unwrap();
+            *teller -= 1;
+            cvar.notify_one();
+        }
+    }
+    let _vakt = SlippKo(ko.clone());
+
     let subfolder = sti
         .parent()
         .and_then(|p| p.file_name())
@@ -841,6 +869,75 @@ async fn server_roter(
     .map_err(|e| format!("trådfeil: {e}"))?
 }
 
+/// Generer webp-previews for et prosjekt i bakgrunnen, med Channel-event per
+/// ferdig fil (også ferdige fra før) slik at frontend kan animerere dem inn.
+#[tauri::command]
+async fn generer_previews(
+    dir: String,
+    year: u32,
+    project: String,
+    on_ferdig: tauri::ipc::Channel<fc::PreviewFremdrift>,
+) -> Result<usize, String> {
+    husk_biblioteksrot(&dir);
+    tauri::async_runtime::spawn_blocking(move || {
+        let prosjekt_dir = expand_dir(&dir).join(year.to_string()).join(&project);
+        Ok(fc::generer_previews_prosjekt(&prosjekt_dir, |f| {
+            let _ = on_ferdig.send(f);
+        }))
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
+}
+
+/// Opplastingsstatus per prosjekt fra state.json + filtelling: hvor mange av
+/// hvert prosjekts filer som er lastet opp. Lar frontend vise fremdrift også
+/// når opplastingen kjører i bakgrunnsjobben (utenfor appen).
+#[derive(serde::Serialize)]
+struct OpplastStatus {
+    prosjekt: String,
+    year: Option<u32>,
+    total: usize,
+    opplastet: usize,
+}
+
+#[tauri::command]
+async fn hent_opplasting_status(dir: String) -> Result<Vec<OpplastStatus>, String> {
+    husk_biblioteksrot(&dir);
+    tauri::async_runtime::spawn_blocking(move || {
+        let rot = expand_dir(&dir);
+        let state = fc::load_state(&rot);
+        let mut ut = Vec::new();
+        for (navn, ps) in &state.projects {
+            let year = ps.year;
+            let prosjekt_dir = rot
+                .join(year.map(|y| y.to_string()).unwrap_or_default())
+                .join(navn);
+            let mut total = 0usize;
+            for sub in ["raw", "bilde"] {
+                if let Ok(rd) = std::fs::read_dir(prosjekt_dir.join(sub)) {
+                    total += rd
+                        .flatten()
+                        .filter(|e| {
+                            let n = e.file_name().to_string_lossy().to_string();
+                            !n.starts_with('.') && !n.ends_with(".xmp")
+                        })
+                        .count();
+                }
+            }
+            ut.push(OpplastStatus {
+                prosjekt: navn.clone(),
+                year,
+                total,
+                opplastet: ps.uploaded.len(),
+            });
+        }
+        ut.sort_by(|a, b| b.opplastet.cmp(&a.opplastet));
+        Ok(ut)
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
+}
+
 /// GET /api/duplikater fra serveren — grupper av samme innhold (SHA-256)
 /// lagret flere steder. Les-only oversikt, som web-uiens Duplikater-side.
 #[tauri::command]
@@ -1079,6 +1176,8 @@ pub fn run() {
             list_mounts,
             oppdater_lokal_meta,
             list_local_bilder,
+            generer_previews,
+            hent_opplasting_status,
             push_fil,
             hent_server_bilder,
             hent_duplikater,

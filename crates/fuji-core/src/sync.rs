@@ -900,6 +900,10 @@ pub fn flytt_staging_til_prosjekt(
         let _ = refresh_server_tree(library_root, url, on_event);
     }
 
+    // Previews i bakgrunnen — prosjektet er klart for galleriet straks
+    let prosjekt_dir = library_root.join(year.to_string()).join(&project);
+    crate::preview::generer_previews_bg(&prosjekt_dir);
+
     on_event(SyncEvent::Done {
         placed: moved,
         skipped,
@@ -1112,6 +1116,11 @@ fn ingest_paths(
     }
     if let Some(url) = &cfg.inject_url {
         let _ = refresh_server_tree(&cfg.library_root, url, &*on_event);
+    }
+
+    // Previews i bakgrunnen for prosjektimporter
+    if let Some(_p) = &project {
+        crate::preview::generer_previews_bg(&target_base);
     }
 
     on_event(SyncEvent::Done {

@@ -655,7 +655,7 @@ fn uri_sikker(navn: &str) -> String {
     // Behold trygge tegn (inkl. æøå — SvelteKit tåler rå UTF-8 i stien),
     // prosent-kod resten byte for byte.
     navn.chars()
-        .flat_map(|c| {
+        .map(|c| {
             let s = c.to_string();
             if c.is_ascii_alphanumeric() || " ._-æøåÆØÅ".contains(c) {
                 s

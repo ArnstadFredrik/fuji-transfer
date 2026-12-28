@@ -99,7 +99,12 @@ fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Resp
             .body(Vec::new())
             .unwrap();
     }
-    match fc::preview_bytes(&sti) {
+    // Disk-cache for nedskalerte previews: <rot>/.fuji-transfer/previews/
+    let cache_dir = match BIBLIOTEK_ROOT.lock().ok().and_then(|g| g.clone()) {
+        Some(rot) => Some(rot.join(".fuji-transfer").join("previews")),
+        None => None,
+    };
+    match fc::preview_bytes(&sti, cache_dir.as_deref()) {
         Ok((data, mime)) => tauri::http::Response::builder()
             .header("Content-Type", mime)
             .header("Cache-Control", "private, max-age=3600")

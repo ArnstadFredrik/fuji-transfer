@@ -2,7 +2,7 @@
 	import { ChevronDownIcon, SearchIcon, XIcon } from '@lucide/svelte';
 	import { Input } from '@ui-sdk/svelte/input';
 	import { ArSGruppe, Tomt } from '@arnstadfredrik/bilde-ui';
-	import { app, fmtSize, matcher, type ProjectInfo } from '../appstate.svelte';
+	import { app, fmtSize, matcher, lasterOppNaa, type ProjectInfo } from '../appstate.svelte';
 
 	let sok = $state('');
 
@@ -64,6 +64,12 @@
 			{ikkeOpplastet.prosjekter}
 			prosjekt{ikkeOpplastet.prosjekter === 1 ? '' : 'er'} ·
 			{ikkeOpplastet.bilder} bilde{ikkeOpplastet.bilder === 1 ? '' : 'r'} ikke lastet opp
+		</p>
+	{/if}
+	{#if lasterOppNaa()}
+		<p class="badge laster" role="status">
+			⇧ Laster opp nå — {lasterOppNaa()!.gjenstaar} filer gjenstår
+			({lasterOppNaa()!.prosent} %)
 		</p>
 	{/if}
 
@@ -131,6 +137,11 @@
 </div>
 
 <style>
+	.badge.laster {
+		border-color: var(--ui-primary);
+		color: var(--ui-primary);
+	}
+
 	.badge {
 		align-self: flex-start;
 		margin: 0;

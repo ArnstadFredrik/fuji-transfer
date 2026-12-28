@@ -85,6 +85,29 @@ export function startJobb(
 	return id;
 }
 
+/**
+ * Pågående opplasting akkurat nå: null når ingenting lastes, ellers
+ * antall filer som gjenstår og samlet fremdrift i prosent.
+ */
+export function lasterOppNaa(): { gjenstaar: number; prosent: number } | null {
+	const aktive = app.currentFiles.filter(
+		(f) =>
+			f.state === 'laster-opp' ||
+			f.state === 'hasher' ||
+			f.state === 'importert' ||
+			f.state === 'downloading'
+	);
+	if (aktive.length === 0) return null;
+	// Samlet prosent over AKTIVE og ferdige: en fil som er opplastet teller 100 %
+	const alle = app.currentFiles.filter((f) => f.state !== 'skipped' && f.state !== 'feilet');
+	const done = alle.reduce((a, f) => {
+		if (f.state === 'ferdig') return a + 100;
+		return a + (f.total ? Math.min(100, Math.round((f.done * 100) / f.total)) : 0);
+	}, 0);
+	const prosent = alle.length > 0 ? Math.round(done / alle.length) : 0;
+	return { gjenstaar: aktive.length, prosent };
+}
+
 /** Marker jobb som ferdig/feilet med statistikk fra Done-eventet. */
 export function avsluttJobb(
 	status: Jobb['status'],

@@ -7,7 +7,13 @@
 	import { Input } from '@ui-sdk/svelte/input';
 	import { Label } from '@ui-sdk/svelte/label';
 	import { InnstillingerSkall, Kort, type Innstillingsside } from '@arnstadfredrik/bilde-ui';
-	import { app, addLog, erOnline, erIGang } from '../appstate.svelte';
+	import {
+		app,
+		addLog,
+		erOnline,
+		erIGang,
+		lasterOppNaa
+	} from '../appstate.svelte';
 
 	const sider: Innstillingsside[] = [
 		{ nokkel: 'server', tekst: 'Server', ikon: HardDriveIcon },
@@ -196,6 +202,12 @@
 		</Kort>
 	{:else if aktiv === 'jobber'}
 		<Kort tittel="Opplastingsjobber">
+			{#if lasterOppNaa()}
+				<p class="indikator" role="status">
+					⇧ Laster opp nå: {lasterOppNaa()!.gjenstaar} filer gjenstår
+					({lasterOppNaa()!.prosent} %)
+				</p>
+			{/if}
 			{#if app.jobber.length > 0}
 				<ul class="jobbeliste">
 					{#each app.jobber as jobb (jobb.id)}
@@ -304,6 +316,17 @@
 	.online {
 		color: var(--ui-primary);
 		font-weight: 600;
+	}
+
+	.indikator {
+		margin: 0 0 0.5rem;
+		padding: 0.45rem 0.6rem;
+		border: 1px solid var(--ui-primary);
+		border-radius: var(--ui-radius);
+		background: var(--ui-muted);
+		color: var(--ui-primary);
+		font-weight: 600;
+		font-size: 0.85rem;
 	}
 
 	.jobbeliste {

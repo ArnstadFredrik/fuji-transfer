@@ -32,29 +32,84 @@ pub fn raf_jpeg_slice(bytes: &[u8]) -> Option<&[u8]> {
 
 /// Preview-bytes for en fil: RAF → innbygd JPEG; ellers filen selv
 /// (JPEG/PNG vises direkte i webviewen).
-pub fn preview_bytes(bilde: &Path) -> Result<(Vec<u8>, &'static str), Error> {
+/// Maks bredde/høyde for cachede previews — gallerikort og storvisning
+/// trenger aldri fullstendige megapiksler, og WebKit dekoder ellers hele
+/// bildet i minnet (800 RAF-previews = maskinen fryser).
+const PREVIEW_MAKS: u32 = 800;
+
+/// Cached nedskalert preview: `<cache_dir>/<navn>-<størrelse>-<mtime>.jpg`.
+/// RAF-er returnerer den innebygde JPEG-en nedskalert; JPEG/PNG dekodes og
+/// skaleres; WebP/GIF serveres direkte (allerede små skjermfiler).
+pub fn preview_bytes(bilde: &Path, cache_dir: Option<&Path>) -> Result<(Vec<u8>, &'static str), Error> {
     let data = std::fs::read(bilde)?;
     let name = bilde
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if name.ends_with(".raf") {
-        if let Some(jpg) = raf_jpeg_slice(&data) {
-            return Ok((jpg.to_vec(), "image/jpeg"));
-        }
-        return Err(Error::InvalidResponse("fant ikke innbygd JPEG i RAF-en"));
-    }
-    let mime = if name.ends_with(".png") {
-        "image/png"
-    } else if name.ends_with(".webp") {
-        "image/webp"
-    } else if name.ends_with(".gif") {
-        "image/gif"
+
+    // Råbilde: pakk ut den innebygde JPEG-en først
+    let kilde: Vec<u8> = if name.ends_with(".raf") {
+        raf_jpeg_slice(&data)
+            .map(|j| j.to_vec())
+            .ok_or_else(|| Error::InvalidResponse("fant ikke innbygd JPEG i RAF-en"))?
     } else {
-        "image/jpeg"
+        data
     };
-    Ok((data, mime))
+
+    // WebP/GIF: skjermfiler i praksis — serveres som de er
+    if name.ends_with(".webp") {
+        return Ok((kilde, "image/webp"));
+    }
+    if name.ends_with(".gif") {
+        return Ok((kilde, "image/gif"));
+    }
+
+    // Disk-cache: nøkkel = navn + størrelse + mtime (endre fil → ny nøkkel)
+    let (cache_sti, _stoerrelse) = match cache_dir {
+        Some(cd) => {
+            let meta = bilde.metadata().map_err(|e| Error::Http(e.to_string()))?;
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let base = name
+                .rsplit_once('.')
+                .map(|(b, _)| b.to_string())
+                .unwrap_or(name.clone());
+            let sti = cd.join(format!("{base}-{}-{mtime}.jpg", meta.len()));
+            (Some(sti), meta.len())
+        }
+        None => (None, 0),
+    };
+    if let Some(sti) = &cache_sti {
+        if let Ok(cached) = std::fs::read(sti) {
+            return Ok((cached, "image/jpeg"));
+        }
+    }
+
+    // Dekod og skaler (thumbnail er rask — ingen høy-presisjons-sampling)
+    let img = image::load_from_memory(&kilde)
+        .map_err(|e| Error::Http(format!("kunne ikke dekode {name}: {e}")))?;
+    let skalert = if img.width() > PREVIEW_MAKS || img.height() > PREVIEW_MAKS {
+        img.thumbnail(PREVIEW_MAKS, PREVIEW_MAKS)
+    } else {
+        img
+    };
+
+    let mut ut = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut ut, 72);
+    encoder
+        .encode_image(&skalert)
+        .map_err(|e| Error::Http(format!("kunne ikke kode preview: {e}")))?;
+
+    if let Some(sti) = cache_sti {
+        // Cache-skriving er best effort — feiler den serveres bildet likevel
+        let _ = std::fs::write(sti, &ut);
+    }
+    Ok((ut, "image/jpeg"))
 }
 
 /// Les rating/flag/tags fra en XMP-sidecar (vårt format fra sidecar.rs /

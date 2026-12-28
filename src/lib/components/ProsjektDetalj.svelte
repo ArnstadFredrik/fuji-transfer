@@ -3,6 +3,7 @@
 	import {
 		ChevronLeftIcon,
 		ChevronRightIcon,
+		CopyIcon,
 		RotateCcwIcon,
 		RotateCwIcon
 	} from '@lucide/svelte';

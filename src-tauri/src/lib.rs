@@ -576,21 +576,27 @@ fn assign_staging(
     Ok(())
 }
 
+/// Tunge kommandoer er `async` — synkrone Tauri-kommandoer kjører på
+/// main-tråden og fryser hele appen mens nettverkslesing pågår.
 #[tauri::command]
-fn list_local_bilder(
+async fn list_local_bilder(
     _app: AppHandle,
     dir: String,
     year: u32,
     project: String,
 ) -> Result<Vec<fc::LokalBilde>, String> {
     husk_biblioteksrot(&dir);
-    fc::list_prosjekt_bilder(&expand_dir(&dir), year, &project).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        fc::list_prosjekt_bilder(&expand_dir(&dir), year, &project).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
 }
 
 /// Push én lokal fil til bilde-inject (brukes når brukeren rater/flagger
 /// en fil som ikke er lastet opp ennå — så kan meta-endepunktet ta den).
 #[tauri::command]
-fn push_fil(
+async fn push_fil(
     dir: String,
     year: u32,
     project: String,
@@ -607,48 +613,62 @@ fn push_fil(
     let size = std::fs::metadata(&bilde)
         .map(|m| m.len())
         .map_err(|e| e.to_string())?;
-    fc::push_single_file(&inject_url, year, &project, &bilde, &|_| {})
-        .map_err(|e| e.to_string())?;
-    fc::mark_uploaded_file(&expand_dir(&dir), year, &project, &file, size)
-        .map_err(|e| e.to_string())
+    let rot = expand_dir(&dir);
+    tauri::async_runtime::spawn_blocking(move || {
+        fc::push_single_file(&inject_url, year, &project, &bilde, &|_| {})
+            .map_err(|e| e.to_string())?;
+        fc::mark_uploaded_file(&rot, year, &project, &file, size).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
 }
 
-/// Hent et prosjekts bilder fra serveren (NDJSON → array) via ureq —
+/// Hent et prosjekts bilder fra serveren (NDJSON-strømmen) via ureq —
 /// WebKit blokkerer http fra tauri://-opphav, så fetch fra frontend
-/// fungerer ikke mot LAN-serveren.
+/// fungerer ikke mot LAN-serveren. Hvert bilde sendes til frontend via
+/// Channel idet linjen ankommer — grid-et bygges fortløpende.
 #[tauri::command]
-fn hent_server_bilder(
+async fn hent_server_bilder(
     inject_url: String,
     year: u32,
     project: String,
-) -> Result<Vec<serde_json::Value>, String> {
+    on_bilde: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<usize, String> {
     husk_biblioteksrot("");
-    let url = format!(
-        "{}/prosjekt/{year}/{}/bilder",
-        inject_url.trim_end_matches('/'),
-        uri_sikker(&project)
-    );
-    let resp = ureq::get(&url)
-        .timeout(std::time::Duration::from_secs(60))
-        .call()
-        .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
-    if resp.status() != 200 {
-        return Err(format!("serveren svarte {}", resp.status()));
-    }
-    let text = resp.into_string().map_err(|e| e.to_string())?;
-    let mut ut = Vec::new();
-    for linje in text.lines() {
-        if linje.trim().is_empty() {
-            continue;
+    tauri::async_runtime::spawn_blocking(move || {
+        let url = format!(
+            "{}/prosjekt/{year}/{}/bilder",
+            inject_url.trim_end_matches('/'),
+            uri_sikker(&project)
+        );
+        let resp = ureq::get(&url)
+            .timeout(std::time::Duration::from_secs(60))
+            .call()
+            .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
+        if resp.status() != 200 {
+            return Err(format!("serveren svarte {}", resp.status()));
         }
-        let v: serde_json::Value =
-            serde_json::from_str(linje).map_err(|e| format!("ugyldig respons: {e}"))?;
-        if v.get("ferdig").is_some() {
-            break;
+        let reader = resp.into_reader();
+        let mut antall = 0usize;
+        for linje in std::io::BufReader::new(reader).lines() {
+            let linje = linje.map_err(|e| format!("lesefeil: {e}"))?;
+            if linje.trim().is_empty() {
+                continue;
+            }
+            let v: serde_json::Value =
+                serde_json::from_str(&linje).map_err(|e| format!("ugyldig respons: {e}"))?;
+            if v.get("ferdig").is_some() {
+                break;
+            }
+            on_bilde
+                .send(v)
+                .map_err(|e| format!("kunne ikke sende bilde: {e}"))?;
+            antall += 1;
         }
-        ut.push(v);
-    }
-    Ok(ut)
+        Ok(antall)
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
 }
 
 fn uri_sikker(navn: &str) -> String {
@@ -668,7 +688,7 @@ fn uri_sikker(navn: &str) -> String {
 
 /// POST meta (rating/flag/tags) til serveren.
 #[tauri::command]
-fn server_meta(
+async fn server_meta(
     inject_url: String,
     year: u32,
     project: String,
@@ -690,20 +710,24 @@ fn server_meta(
         "tags": tags,
         "flag": flag
     });
-    let resp = ureq::post(&url)
-        .timeout(std::time::Duration::from_secs(60))
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
-        .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
-    if resp.status() != 200 {
-        return Err(format!("serveren svarte {}", resp.status()));
-    }
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        let resp = ureq::post(&url)
+            .timeout(std::time::Duration::from_secs(60))
+            .set("Content-Type", "application/json")
+            .send_string(&body.to_string())
+            .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
+        if resp.status() != 200 {
+            return Err(format!("serveren svarte {}", resp.status()));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
 }
 
 /// POST visningsrotasjon (±90) til serveren.
 #[tauri::command]
-fn server_roter(
+async fn server_roter(
     inject_url: String,
     year: u32,
     project: String,
@@ -717,16 +741,20 @@ fn server_roter(
         uri_sikker(&project)
     );
     let body = serde_json::json!({ "file": file, "subfolder": subfolder, "delta": delta });
-    let resp = ureq::post(&url)
-        .timeout(std::time::Duration::from_secs(60))
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
-        .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
-    if resp.status() != 200 {
-        return Err(format!("serveren svarte {}", resp.status()));
-    }
-    let v: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
-    Ok(v["rotasjon"].as_i64().unwrap_or(0) as i32)
+    tauri::async_runtime::spawn_blocking(move || {
+        let resp = ureq::post(&url)
+            .timeout(std::time::Duration::from_secs(60))
+            .set("Content-Type", "application/json")
+            .send_string(&body.to_string())
+            .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
+        if resp.status() != 200 {
+            return Err(format!("serveren svarte {}", resp.status()));
+        }
+        let v: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+        Ok(v["rotasjon"].as_i64().unwrap_or(0) as i32)
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
 }
 
 #[tauri::command]
@@ -779,7 +807,17 @@ pub fn run() {
             sync_running,
             default_dir
         ])
-        .register_uri_scheme_protocol("preview", |_ctx, request| preview_protocol(request))
+        .register_asynchronous_uri_scheme_protocol(
+            "preview",
+            |_ctx, request, responder| {
+                // Asynkron variant: server-henting (ureq) og RAF-lesing
+                // skjer på egen tråd — synkron protokoll fryser main-tråden
+                // mens previews lastes.
+                std::thread::spawn(move || {
+                    responder.respond(preview_protocol(request));
+                });
+            },
+        )
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
 }

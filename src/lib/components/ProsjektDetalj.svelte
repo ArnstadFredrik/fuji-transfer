@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invoke } from '@tauri-apps/api/core';
+	import { Channel, invoke } from '@tauri-apps/api/core';
 	import {
 		ArrowLeftIcon,
 		ChevronLeftIcon,
@@ -89,14 +89,10 @@
 		try {
 			if (app.detalj.onServer && erOnline()) {
 				bilderKilde = 'server';
-				const data = await invoke<Bilde[]>('hent_server_bilder', {
-					injectUrl: app.injectUrl,
-					year: app.detalj.year,
-					project: app.detalj.name
-				});
-				// Legg inn én og én med yielding mellom — grid-et tegner
-				// fortløpende i stedet for i én blokk etterpå
-				for (const b of data) {
+				// Rust sender hvert bilde via Channel idet NDJSON-linjen
+				// ankommer — grid-et bygges fortløpende uten å blokkere
+				const kanal = new Channel<Bilde>();
+				kanal.onmessage = (b) => {
 					bilder.push({
 						file: b.file,
 						subfolder: b.subfolder,
@@ -109,8 +105,13 @@
 						kilde: 'server',
 						opplastet: true
 					});
-					await new Promise((r) => setTimeout(r, 0));
-				}
+				};
+				await invoke<number>('hent_server_bilder', {
+					injectUrl: app.injectUrl,
+					year: app.detalj.year,
+					project: app.detalj.name,
+					onBilde: kanal
+				});
 			} else {
 				bilderKilde = 'lokal';
 				bilder = await hentLokaleBilder();
@@ -300,10 +301,21 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
-		if (!viewerApen || event.defaultPrevented || isTextField(event.target)) return;
-		if (event.key === 'ArrowRight') stepViewer(1);
-		else if (event.key === 'ArrowLeft') stepViewer(-1);
-		else if (/^[0-5]$/.test(event.key) && current) {
+		if (event.defaultPrevented || isTextField(event.target)) return;
+		if (event.key === 'ArrowRight') {
+			// Piltaster virker alltid: åpner storvisningen om den er lukket
+			if (!viewerApen) apneStorvisning(viewerIndex);
+			else stepViewer(1);
+		} else if (event.key === 'ArrowLeft') {
+			if (!viewerApen) {
+				// ← fra galleriet åpner bakerst; → åpner der du var
+				viewerIndex = Math.max(0, synlige.length - 1);
+				apneStorvisning(viewerIndex);
+			} else stepViewer(-1);
+		} else if (!viewerApen) {
+			// Øvrige hurtigtaster (0–5, x, v, r/R) gjelder bare i storvisningen
+			return;
+		} else if (/^[0-5]$/.test(event.key) && current) {
 			settMeta(current, Number(event.key), current.flag);
 		} else if (event.key === 'x' && current) {
 			avvisOgGaaVidere(current);

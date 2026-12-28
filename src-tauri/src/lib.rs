@@ -480,7 +480,15 @@ fn get_server_tree(dir: String) -> Result<Option<fc::ServerTree>, String> {
 /// Monterte volumer som kan være minnekort / kamera (/Volumes på macOS,
 /// /media og /mnt som fallback). Kandidater til import-forslag.
 #[tauri::command]
-fn list_mounts() -> Result<Vec<String>, String> {
+#[derive(serde::Serialize)]
+pub struct MountInfo {
+    pub path: String,
+    pub name: String,
+    /// "kamera" | "sd" | "usb" | "disk" — styrer ikonet i kildekortene
+    pub kind: String,
+}
+
+fn list_mounts() -> Result<Vec<MountInfo>, String> {
     let mut out = Vec::new();
     let roots = ["/Volumes", "/media", "/mnt"];
     for root in roots {
@@ -502,7 +510,27 @@ fn list_mounts() -> Result<Vec<String>, String> {
             if root == "/Volumes" && (name == "Macintosh HD" || name.contains("Recovery")) {
                 continue;
             }
-            out.push(path.to_string_lossy().to_string());
+            let path_s = path.to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            let kind = if path.join("DCIM").is_dir()
+                || lower.contains("camera")
+                || lower.contains("kamera")
+                || lower.contains("fuji")
+                || lower.contains("eos")
+            {
+                "kamera"
+            } else if lower.contains("sd") || lower.contains("sdhc") || lower.contains("kort") {
+                "sd"
+            } else if lower.contains("usb") || lower.contains("pennie") {
+                "usb"
+            } else {
+                "disk"
+            };
+            out.push(MountInfo {
+                path: path_s,
+                name,
+                kind: kind.to_string(),
+            });
         }
     }
     Ok(out)

@@ -1,22 +1,43 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { getCurrentWebview } from '@tauri-apps/api/webview';
-	import { FolderInputIcon } from '@lucide/svelte';
+	import {
+		CameraIcon,
+		FolderInputIcon,
+		HardDriveIcon,
+		MemoryStickIcon,
+		UsbIcon
+	} from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { app, addLog, erIGang, erOnline } from '../appstate.svelte';
 
-	// Monterte volum som er kjent fra før (ikke foreslå igjen)
+	type MountInfo = { path: string; name: string; kind: 'kamera' | 'sd' | 'usb' | 'disk' };
+
+	// Monterte volum som er kjent fra før (ikke logg igjen)
 	let kjente = $state<string[]>([]);
+	/** Alle monterte volum — vises som kildekort. */
+	let monterte = $state<MountInfo[]>([]);
 	let dragOver = $state(false);
+
+	const ikonFor: Record<MountInfo['kind'], typeof CameraIcon> = {
+		kamera: CameraIcon,
+		sd: MemoryStickIcon,
+		usb: UsbIcon,
+		disk: HardDriveIcon
+	};
+
+	/** Kildekort med ikon-komponent (runes-vennlig mapping). */
+	const kort = $derived(monterte.map((m) => ({ ...m, Ikon: ikonFor[m.kind] })));
 
 	async function listMounts() {
 		try {
-			const mounts = await invoke<string[]>('list_mounts');
-			const nye = mounts.filter((m) => !kjente.includes(m));
+			const mounts = await invoke<MountInfo[]>('list_mounts');
+			monterte = mounts;
+			const nye = mounts.map((m) => m.path).filter((m) => !kjente.includes(m));
 			for (const m of mounts) {
-				if (!kjente.includes(m)) kjente = [...kjente, m];
+				if (!kjente.includes(m.path)) kjente = [...kjente, m.path];
 			}
-			app.nyeMonterte = nye;
+			app.nyeMonterte = [];
 			for (const m of nye) {
 				addLog(`Montert volum oppdaget: ${m}`);
 			}
@@ -90,23 +111,24 @@
 </script>
 
 <div class="stack">
-	<!-- Nytt montert volum-forslag -->
-	{#if !erIGang() && app.nyeMonterte.length > 0}
-		<section class="forslag">
-			{#each app.nyeMonterte as m (m)}
-				<div class="forslags-rad">
-					<span><strong>{m}</strong> er montert</span>
-					<Button class="liten" onclick={() => aapneDrawer(m, null)}>Importer …</Button>
-					<Button
-						class="liten"
-						onclick={() => {
-							app.nyeMonterte = app.nyeMonterte.filter((x) => x !== m);
-						}}
+	<!-- Kilder: kort for hvert montert volum (minnekort/kamera/USB) -->
+	{#if !erIGang() && monterte.length > 0}
+		<section class="kilder">
+			<h3>Kilder</h3>
+			<div class="kort-rad">
+				{#each kort as m (m.path)}
+					<button
+						type="button"
+						class="kildekort"
+						onclick={() => aapneDrawer(m.path, null)}
+						aria-label={`Importer fra ${m.name}`}
 					>
-						Hopp over
-					</Button>
-				</div>
-			{/each}
+						<span class="kort-ikon"><m.Ikon aria-hidden="true" /></span>
+						<span class="kort-navn">{m.name}</span>
+						<span class="kort-type">{m.kind === 'kamera' ? 'Kamera' : m.kind === 'sd' ? 'Minnekort' : m.kind === 'usb' ? 'USB' : 'Disk'}</span>
+					</button>
+				{/each}
+			</div>
 		</section>
 	{/if}
 
@@ -164,24 +186,67 @@
 </div>
 
 <style>
-	.forslag {
+	.kilder h3 {
+		margin: 0;
+		font-size: 0.85rem;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--ui-muted-foreground);
+	}
+
+	.kort-rad {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr));
+		gap: 0.75rem;
+	}
+
+	.kildekort {
 		display: flex;
 		flex-direction: column;
-		gap: 0.4rem;
-	}
-
-	.forslags-rad {
-		display: flex;
 		align-items: center;
-		gap: 0.6rem;
-		font-size: 0.9rem;
-		flex-wrap: wrap;
+		gap: 0.3rem;
+		padding: 1rem 0.75rem;
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+		background: var(--ui-card, var(--ui-background));
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		text-align: center;
+		transition:
+			border-color 0.12s ease,
+			background 0.12s ease;
 	}
 
-	.forslags-rad span {
-		flex: 1;
-		min-width: 8rem;
-		word-break: break-all;
+	.kildekort:hover {
+		border-color: var(--ui-primary);
+		background: var(--ui-muted);
+	}
+
+	.kort-ikon :global(svg) {
+		width: 1.6rem;
+		height: 1.6rem;
+		color: var(--ui-muted-foreground);
+	}
+
+	.kildekort:hover .kort-ikon :global(svg) {
+		color: var(--ui-primary);
+	}
+
+	.kort-navn {
+		font-weight: 600;
+		font-size: 0.9rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 100%;
+	}
+
+	.kort-type {
+		font-size: 0.72rem;
+		color: var(--ui-muted-foreground);
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
 	}
 
 	:global(button.dropzone) {

@@ -28,6 +28,8 @@ export type SyncEvent = {
 	count?: number;
 	year?: number;
 	mappe?: string;
+	/** Full sti til plassert fil (thumbnail i draweren). */
+	sti?: string;
 	project?: string;
 	reason?: string;
 	text?: string;

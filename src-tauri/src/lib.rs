@@ -479,7 +479,6 @@ fn get_server_tree(dir: String) -> Result<Option<fc::ServerTree>, String> {
 
 /// Monterte volumer som kan være minnekort / kamera (/Volumes på macOS,
 /// /media og /mnt som fallback). Kandidater til import-forslag.
-#[tauri::command]
 #[derive(serde::Serialize)]
 pub struct MountInfo {
     pub path: String,
@@ -488,6 +487,7 @@ pub struct MountInfo {
     pub kind: String,
 }
 
+#[tauri::command]
 fn list_mounts() -> Result<Vec<MountInfo>, String> {
     let mut out = Vec::new();
     let roots = ["/Volumes", "/media", "/mnt"];

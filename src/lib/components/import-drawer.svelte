@@ -260,12 +260,21 @@
 			</div>
 		{/if}
 
-		<!-- Kjører: statusliste -->
+		<!-- Kjører: statusliste med thumbnails (som bilde-inject) -->
 		{#if app.currentFiles.length > 0}
 			<ul class="statusliste">
-				{#each app.currentFiles as f (f.name)}
+				{#each app.currentFiles as f (f.sti ?? f.name)}
 					<li>
-						<span class="filnavn">{f.name}</span>
+						<span class="thumb">
+							{#if f.sti}
+								<img
+									src={`preview://localhost/?sti=${encodeURIComponent(f.sti)}`}
+									alt=""
+									loading="lazy"
+								/>
+							{/if}
+						</span>
+						<span class="filnavn" title={f.sti ?? f.name}>{f.name}</span>
 						{#if f.state === 'skipped'}
 							<span class="merke">finnes fra før</span>
 						{:else if f.state === 'done'}
@@ -444,6 +453,24 @@
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
+	}
+
+	.thumb {
+		flex: none;
+		width: 2.4rem;
+		height: 1.7rem;
+		border-radius: 0.25rem;
+		background: var(--ui-muted);
+		overflow: hidden;
+		display: grid;
+		place-items: center;
+	}
+
+	.thumb img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
 	}
 
 	.filnavn {

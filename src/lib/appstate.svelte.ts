@@ -15,6 +15,8 @@ export type FileProgress = {
 	done: number;
 	total: number;
 	state: 'downloading' | 'done' | 'skipped';
+	/** Full sti til filen når den er plassert (til thumbnail). */
+	sti?: string;
 };
 
 export type SyncEvent = {

@@ -162,6 +162,7 @@ struct SyncEventPayload {
     year: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mappe: Option<String>,
+    sti: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,6 +181,7 @@ fn payload(kind: &str) -> SyncEventPayload {
         count: None,
         year: None,
         mappe: None,
+        sti: None,
         project: None,
         reason: None,
         text: None,
@@ -200,11 +202,12 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             p.count = Some(count);
             p
         }
-        SyncEvent::LocalFilePlaced { file, year, mappe } => {
+        SyncEvent::LocalFilePlaced { file, year, mappe, sti } => {
             let mut p = payload("local-file-placed");
             p.file = Some(file);
             p.year = Some(year);
             p.mappe = Some(mappe.to_string());
+            p.sti = Some(sti);
             p
         }
         SyncEvent::Staging { path, year, files } => {
@@ -227,9 +230,10 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             p.total = Some(total);
             p
         }
-        SyncEvent::DownloadDone { file } => {
+        SyncEvent::DownloadDone { file, sti } => {
             let mut p = payload("download-done");
             p.file = Some(file);
+            p.sti = Some(sti);
             p
         }
         SyncEvent::Skipped { file } => {

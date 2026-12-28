@@ -48,6 +48,8 @@ pub enum SyncEvent {
         file: String,
         year: u32,
         mappe: &'static str,
+        /// Full sti til den plasserte filen (til thumbnail i draweren)
+        sti: String,
     },
     /// Kamera-synk uten prosjekt: filene legges i staging til prosjektet er valgt
     Staging {
@@ -66,6 +68,8 @@ pub enum SyncEvent {
     },
     DownloadDone {
         file: String,
+        /// Full sti til filen (til thumbnail i draweren)
+        sti: String,
     },
     Skipped {
         file: String,
@@ -267,11 +271,16 @@ fn hash_finnes_allerede(
     on_event: &dyn Fn(SyncEvent),
 ) -> Result<Option<String>, Error> {
     let url = inject_url.trim_end_matches('/');
-    let resp = ureq::post(&format!("{url}/api/import/hash-sjekk"))
-        .timeout(std::time::Duration::from_secs(60))
+    // Nettverksfeil her skal IKKE drepe synken — serveren kan være borte;
+    // selve opplastingen feiler da per fil (UploadFailed) og prøves igjen.
+    let resp = match ureq::post(&format!("{url}/api/import/hash-sjekk"))
+        .timeout(std::time::Duration::from_secs(10))
         .set("Content-Type", "application/json")
         .send_string(&format!("{{\"hashes\":[\"{hash}\"]}}"))
-        .map_err(|e| Error::Http(e.to_string()))?;
+    {
+        Ok(r) => r,
+        Err(_) => return Ok(None),
+    };
     if resp.status() != 200 {
         // Hash-sjekken er valgfri for serveren — en gammel server svarer 404
         // og da er det trygt å anta at filen er ny.
@@ -706,9 +715,11 @@ pub fn run_camera_sync(
                             .to_string(),
                         year,
                         mappe: if f.is_raw() { "raw" } else { "bilde" },
+                        sti: final_path.to_string_lossy().to_string(),
                     });
                     on_event(SyncEvent::DownloadDone {
                         file: f.filename.clone(),
+                        sti: final_path.to_string_lossy().to_string(),
                     });
                 }
                 Err(e) => {
@@ -801,6 +812,7 @@ pub fn flytt_staging_til_prosjekt(
                 file: name,
                 year,
                 mappe: if sub == "raw" { "raw" } else { "bilde" },
+                sti: til.to_string_lossy().to_string(),
             });
         }
     }
@@ -987,17 +999,18 @@ fn ingest_paths(
                     .to_string(),
                 year,
                 mappe: if sub == "raw" { "raw" } else { "bilde" },
+                sti: final_path.to_string_lossy().to_string(),
             });
         }
 
         if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
-            let (p, f2) = push_pending_project(&cfg.library_root, year, p, url, on_event)?;
-            uploaded += p;
-            failed += f2;
+            let _ = (url, p); // push skjer ÉN gang etter kopier-løkken (under)
         }
     }
 
-    // Resten av prosjektet som ikke er lastet opp
+    // Push ÉN gang etter at alt er kopiert — per-fil-push her inne i løkken
+    // gjorde lokal import treg (hash-sjekk over nett med 60 s timeout per
+    // fil, selv offline).
     if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
         let (p, f2) = push_pending_project(&cfg.library_root, year, p, url, on_event)?;
         uploaded += p;

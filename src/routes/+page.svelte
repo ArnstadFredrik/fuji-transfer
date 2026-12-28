@@ -45,7 +45,9 @@
 				break;
 			case 'download-done':
 				app.currentFiles = app.currentFiles.map((f) =>
-					f.name === ev.file ? { ...f, state: 'done', done: f.total } : f
+					f.name === ev.file
+						? { ...f, state: 'done', done: f.total, sti: ev.sti ?? f.sti }
+						: f
 				);
 				addLog(`Lastet ned ${ev.file}.`);
 				break;
@@ -57,6 +59,15 @@
 				addLog(`${ev.file} finnes fra før — hoppet over.`);
 				break;
 			case 'local-file-placed':
+				// Mappe/SD-import: hver plassert fil vises i draweren med sti
+				// (thumbnailen hentes fra preview-protokollen). Upsert på navn
+				// eller sti — kamerakilden gir både download-done og dette.
+				const navn = ev.file ?? '?';
+				const sti = ev.sti ?? undefined;
+				app.currentFiles = [
+					...app.currentFiles.filter((f) => f.name !== navn && f.sti !== sti),
+					{ name: navn, done: 1, total: 1, state: 'done', sti }
+				];
 				addLog(`${ev.file} → ${ev.year}/${ev.project ?? ''}/${ev.mappe ?? ''}/`);
 				break;
 			case 'staging':

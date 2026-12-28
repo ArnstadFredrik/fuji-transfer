@@ -416,8 +416,9 @@ fn import_folder(
     let handle = app.clone();
     let navn = cfg.project.clone().unwrap_or_default();
     std::thread::spawn(move || {
+        let ev_handle = handle.clone();
         let on_event: std::sync::Arc<dyn Fn(fc::SyncEvent) + Send + Sync> =
-            std::sync::Arc::new(move |ev| map_event(ev, &handle));
+            std::sync::Arc::new(move |ev| map_event(ev, &ev_handle));
         let res = fc::run_folder_import(&cfg, &expand_dir(&source_dir), on_event);
         finish_job(&handle, &navn, res);
     });
@@ -455,8 +456,9 @@ fn import_files(
     let handle = app.clone();
     let navn = cfg.project.clone().unwrap_or_default();
     std::thread::spawn(move || {
+        let ev_handle = handle.clone();
         let on_event: std::sync::Arc<dyn Fn(fc::SyncEvent) + Send + Sync> =
-            std::sync::Arc::new(move |ev| map_event(ev, &handle));
+            std::sync::Arc::new(move |ev| map_event(ev, &ev_handle));
         let res = fc::run_files_import(&cfg, &paths, on_event);
         finish_job(&handle, &navn, res);
     });

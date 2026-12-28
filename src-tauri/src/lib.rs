@@ -32,7 +32,7 @@ fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Resp
         .split('&')
         .find_map(|par| par.strip_prefix("sti="))
         .map(percent_decode)
-        .map(expand_dir)
+        .map(|s| expand_dir(&s))
         .unwrap_or_default();
 
     let ok_sti = |sti: &str| -> bool {

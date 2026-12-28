@@ -80,6 +80,11 @@ pub enum SyncEvent {
         file: String,
         error: String,
     },
+    /// Serveren har filen fra før (hash-treff) — lastes ikke opp igjen
+    UploadSkipped {
+        file: String,
+        reason: String,
+    },
     /// Import fra mappe
     ImportStarted {
         source: String,
@@ -254,8 +259,36 @@ fn now_secs() -> u64 {
 
 /* ---------------- push (bilde-inject) ---------------- */
 
+/// Sjekk om filens innhold finnes på serveren fra før (POST
+/// /api/import/hash-sjekk). Some(«2026/X (bilde/x.jpg)») = duplikat.
+fn hash_finnes_allerede(
+    inject_url: &str,
+    hash: &str,
+    on_event: &dyn Fn(SyncEvent),
+) -> Result<Option<String>, Error> {
+    let url = inject_url.trim_end_matches('/');
+    let resp = ureq::post(&format!("{url}/api/import/hash-sjekk"))
+        .timeout(std::time::Duration::from_secs(60))
+        .set("Content-Type", "application/json")
+        .send_string(&format!("{{\"hashes\":[\"{hash}\"]}}"))
+        .map_err(|e| Error::Http(e.to_string()))?;
+    if resp.status() != 200 {
+        // Hash-sjekken er valgfri for serveren — en gammel server svarer 404
+        // og da er det trygt å anta at filen er ny.
+        let _ = resp.into_string();
+        return Ok(None);
+    }
+    let v: serde_json::Value = resp.into_json().map_err(|e| Error::Http(e.to_string()))?;
+    if let Some(hvor) = v["duplikater"][hash].as_str() {
+        on_event(SyncEvent::Message("Serveren har bildet fra før"));
+        return Ok(Some(hvor.to_string()));
+    }
+    Ok(None)
+}
+
 /// Push ÉN fil til bilde-inject (POST /api/import/fil).
-/// Returnerer (år, lagretSom) fra serveren.
+/// Returnerer (år, lagretSom). En server-duplikat (hash-treff) er ikke en
+/// feil: filen er allerede i biblioteket, bare et annet sted.
 pub fn push_single_file(
     inject_url: &str,
     year: u32,
@@ -269,6 +302,18 @@ pub fn push_single_file(
         .and_then(|n| n.to_str())
         .unwrap_or("fil")
         .to_string();
+
+    let hash = crate::sha256_fil(file)?;
+
+    // Duplikatsjekk mot serveren FØR opplasting — samme innhold er allerede
+    // i biblioteket og trenger ikke lastes opp (hash-treffet er ikke feil).
+    if let Some(hvor) = hash_finnes_allerede(inject_url, &hash, on_event)? {
+        on_event(SyncEvent::UploadSkipped {
+            file: name.clone(),
+            reason: format!("finnes fra før: {hvor}"),
+        });
+        return Ok((year, format!("duplikat: {hvor}")));
+    }
 
     // multipart: prosjekt + aar + fil (håndrullet)
     let data = std::fs::read(file)?;
@@ -284,6 +329,7 @@ pub fn push_single_file(
     };
     part(&mut body, "prosjekt", project);
     part(&mut body, "aar", &year.to_string());
+    part(&mut body, "hash", &hash);
     body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     body.extend_from_slice(
         format!(
@@ -308,6 +354,16 @@ pub fn push_single_file(
         return Err(Error::Http(format!("{status}: {text}")));
     }
     let v: serde_json::Value = resp.into_json().map_err(|e| Error::Http(e.to_string()))?;
+    // Serveren kan rapportere duplikat ved opplasting (kappløp) — samme
+    // semantikk som hash-treffet: filen finnes, ingenting er skrevet.
+    if v["duplikat"].as_bool() == Some(true) {
+        let hvor = v["duplikatAv"].as_str().unwrap_or("serveren");
+        on_event(SyncEvent::UploadSkipped {
+            file: name.clone(),
+            reason: format!("finnes fra før: {hvor}"),
+        });
+        return Ok((year, format!("duplikat: {hvor}")));
+    }
     let year = v["aar"].as_u64().unwrap_or(year as u64) as u32;
     let lagret_som = v["lagretSom"].as_str().unwrap_or(&name).to_string();
     let _ = lagret_som;

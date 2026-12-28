@@ -26,14 +26,53 @@ fn husk_biblioteksrot(dir: &str) {
 /// den innebygde JPEG-en (sammen med XMP-meta vises de i galleriet).
 fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
     let uri = request.uri();
-    // Kun sti-spørringen: sti=<urlencoded abs-sti>
+    // spørringsparametre: sti=<urlencoded abs-sti> ELLER url=<server-URL>
     let query = uri.query().unwrap_or("");
-    let sti = query
-        .split('&')
-        .find_map(|par| par.strip_prefix("sti="))
-        .map(percent_decode)
-        .map(|s| expand_dir(&s))
-        .unwrap_or_default();
+    let par = |navn: &str| -> Option<String> {
+        query
+            .split('&')
+            .find_map(|p| p.strip_prefix(&format!("{navn}=")))
+            .map(percent_decode)
+    };
+
+    // Server-preview: hentes via ureq — WebKit blokkerer http fra
+    // tauri://-opphav, så ALT server-trafikk går gjennom Rust.
+    if let Some(url) = par("url") {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return tauri::http::Response::builder()
+                .status(403)
+                .body(Vec::new())
+                .unwrap();
+        }
+        return match ureq::get(&url)
+            .timeout(std::time::Duration::from_secs(30))
+            .call()
+        {
+            Ok(resp) => {
+                let mime = resp
+                    .header("Content-Type")
+                    .unwrap_or("image/webp")
+                    .to_string();
+                let mut data = Vec::new();
+                use std::io::Read as _;
+                let _ = resp
+                    .into_reader()
+                    .take(20 * 1024 * 1024)
+                    .read_to_end(&mut data);
+                tauri::http::Response::builder()
+                    .header("Content-Type", mime)
+                    .header("Cache-Control", "private, max-age=3600")
+                    .body(data)
+                    .unwrap()
+            }
+            Err(_) => tauri::http::Response::builder()
+                .status(404)
+                .body(Vec::new())
+                .unwrap(),
+        };
+    }
+
+    let sti = par("sti").map(|s| expand_dir(&s)).unwrap_or_default();
 
     let ok_sti = |sti: &PathBuf| -> bool {
         if sti.as_os_str().is_empty() {
@@ -208,6 +247,12 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             let mut p = payload("upload-failed");
             p.file = Some(file);
             p.reason = Some(error);
+            p
+        }
+        SyncEvent::UploadSkipped { file, reason } => {
+            let mut p = payload("upload-skipped");
+            p.file = Some(file);
+            p.reason = Some(reason);
             p
         }
         SyncEvent::ImportStarted { source, files } => {
@@ -568,6 +613,121 @@ fn push_fil(
         .map_err(|e| e.to_string())
 }
 
+/// Hent et prosjekts bilder fra serveren (NDJSON → array) via ureq —
+/// WebKit blokkerer http fra tauri://-opphav, så fetch fra frontend
+/// fungerer ikke mot LAN-serveren.
+#[tauri::command]
+fn hent_server_bilder(
+    inject_url: String,
+    year: u32,
+    project: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    husk_biblioteksrot("");
+    let url = format!(
+        "{}/prosjekt/{year}/{}/bilder",
+        inject_url.trim_end_matches('/'),
+        uri_sikker(&project)
+    );
+    let resp = ureq::get(&url)
+        .timeout(std::time::Duration::from_secs(60))
+        .call()
+        .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
+    if resp.status() != 200 {
+        return Err(format!("serveren svarte {}", resp.status()));
+    }
+    let text = resp.into_string().map_err(|e| e.to_string())?;
+    let mut ut = Vec::new();
+    for linje in text.lines() {
+        if linje.trim().is_empty() {
+            continue;
+        }
+        let v: serde_json::Value =
+            serde_json::from_str(linje).map_err(|e| format!("ugyldig respons: {e}"))?;
+        if v.get("ferdig").is_some() {
+            break;
+        }
+        ut.push(v);
+    }
+    Ok(ut)
+}
+
+fn uri_sikker(navn: &str) -> String {
+    navn.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || " ._-æøåÆØÅ".contains(c) {
+                c.to_string()
+            } else if c == '/' {
+                "/".to_string()
+            } else {
+                format!("%{c:X}")
+            }
+        })
+        .collect()
+}
+
+/// POST meta (rating/flag/tags) til serveren.
+#[tauri::command]
+fn server_meta(
+    inject_url: String,
+    year: u32,
+    project: String,
+    file: String,
+    subfolder: String,
+    rating: i32,
+    tags: Vec<String>,
+    flag: bool,
+) -> Result<(), String> {
+    let url = format!(
+        "{}/prosjekt/{year}/{}/meta",
+        inject_url.trim_end_matches('/'),
+        uri_sikker(&project)
+    );
+    let body = serde_json::json!({
+        "file": file,
+        "subfolder": subfolder,
+        "rating": rating,
+        "tags": tags,
+        "flag": flag
+    });
+    let resp = ureq::post(&url)
+        .timeout(std::time::Duration::from_secs(60))
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+        .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
+    if resp.status() != 200 {
+        return Err(format!("serveren svarte {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// POST visningsrotasjon (±90) til serveren.
+#[tauri::command]
+fn server_roter(
+    inject_url: String,
+    year: u32,
+    project: String,
+    file: String,
+    subfolder: String,
+    delta: i32,
+) -> Result<i32, String> {
+    let url = format!(
+        "{}/prosjekt/{year}/{}/roter",
+        inject_url.trim_end_matches('/'),
+        uri_sikker(&project)
+    );
+    let body = serde_json::json!({ "file": file, "subfolder": subfolder, "delta": delta });
+    let resp = ureq::post(&url)
+        .timeout(std::time::Duration::from_secs(60))
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+        .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
+    if resp.status() != 200 {
+        return Err(format!("serveren svarte {}", resp.status()));
+    }
+    let v: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+    Ok(v["rotasjon"].as_i64().unwrap_or(0) as i32)
+}
+
 #[tauri::command]
 fn sync_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
@@ -611,6 +771,9 @@ pub fn run() {
             oppdater_lokal_meta,
             list_local_bilder,
             push_fil,
+            hent_server_bilder,
+            server_meta,
+            server_roter,
             cancel_sync,
             sync_running,
             default_dir

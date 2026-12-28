@@ -73,6 +73,9 @@
 			case 'upload-failed':
 				addLog(`Push feilet for ${ev.file}: ${ev.reason ?? '?'}`);
 				break;
+			case 'upload-skipped':
+				addLog(`${ev.file}: ${ev.reason ?? 'finnes fra før på serveren'} — hoppet over.`);
+				break;
 			case 'tree-updated':
 				addLog(`Server-tre oppdatert (${ev.count ?? 0} prosjekter).`);
 				break;

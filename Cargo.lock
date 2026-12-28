@@ -837,6 +837,7 @@ dependencies = [
  "kamadak-exif",
  "serde",
  "serde_json",
+ "sha2",
  "ureq",
 ]
 

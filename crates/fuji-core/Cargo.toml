@@ -10,4 +10,5 @@ fuji-sys = { path = "../fuji-sys" }
 ureq = { version = "2", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 kamadak-exif = "0.6"

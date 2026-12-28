@@ -1,9 +1,18 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
-	import { ArrowLeftIcon } from '@lucide/svelte';
+	import {
+		ArrowLeftIcon,
+		ChevronLeftIcon,
+		ChevronRightIcon,
+		RotateCcwIcon,
+		RotateCwIcon,
+		StarIcon
+	} from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Checkbox } from '@ui-sdk/svelte/checkbox';
+	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
 	import { Label } from '@ui-sdk/svelte/label';
+	import { Rating, RatingItem } from '@ui-sdk/svelte/rating';
 	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
 
 	type GalleriBilde = {
@@ -13,6 +22,7 @@
 		rating: number;
 		flag: boolean;
 		tags: string[];
+		rotasjon: number;
 		src: string | null;
 		/** Server-prosjekt: meta går rett til serveren. Lokalt: sidecar + push. */
 		kilde: 'server' | 'lokal';
@@ -23,41 +33,42 @@
 	let laster = $state(false);
 	let feiltekst = $state('');
 	let visRaa = $state(false);
+	// Storvisning: åpen + indeks i vist liste
+	let viewerApen = $state(false);
+	let viewerIndex = $state(0);
 
 	const lokalKopi = $derived(
-		app.projects.find((p) => app.detalj && p.name === app.detalj.name && p.year === app.detalj.year) ??
-			null
+		app.projects.find(
+			(p) => app.detalj && p.name === app.detalj.name && p.year === app.detalj.year
+		) ?? null
 	);
 	let bilderKilde = $state<'server' | 'lokal'>('lokal');
-	/** Server-data har previews og db-vurdering — foretrukket kilde når tilgjengelig. */
-	const brukServer = $derived(
-		app.detalj !== null && app.detalj.onServer && erOnline() && bilderKilde === 'server'
+
+	const kanVise = $derived(
+		app.detalj !== null && (lokalKopi !== null || (app.detalj.onServer && erOnline()))
 	);
 
-	const kanVise = $derived(app.detalj !== null && (lokalKopi !== null || (app.detalj.onServer && erOnline())));
+	const synlige = $derived(bilder.filter((b) => visRaa || !b.raw));
+	const current = $derived(synlige[viewerIndex] ?? null);
 
 	function lokalSti(b: { subfolder: string; file: string }): string | null {
 		if (!app.detalj || !app.dir) return null;
 		return `${app.dir}/${app.detalj.year}/${app.detalj.name}/${b.subfolder}/${b.file}`;
 	}
 
-	function previewUrl(b: { subfolder: string; file: string }): string | null {
-		if (!app.detalj) return null;
-		if (bilderKilde === 'server') {
-			return b['preview' as keyof typeof b]
-				? prosjektUrl(app.detalj.year, app.detalj.name, `preview/${(b as Bilde).preview}`)
-				: null;
-		}
-		const sti = lokalSti(b);
-		return sti ? `preview://localhost/?sti=${encodeURIComponent(sti)}` : null;
+	/** Server-previews hentes også via preview-protokollen (ureq i Rust). */
+	function serverPreviewUrl(b: { preview?: string | null }): string | null {
+		if (!app.detalj || !b.preview) return null;
+		const url = prosjektUrl(app.detalj.year, app.detalj.name, `preview/${b.preview}`);
+		return `preview://localhost/?url=${encodeURIComponent(url)}`;
 	}
 
-	/** Server-strømmen (NDJSON) eller det lokale biblioteket. */
 	async function hentBilder() {
 		if (!app.detalj) return;
 		laster = true;
 		feiltekst = '';
 		bilder = [];
+		viewerApen = false;
 		try {
 			if (app.detalj.onServer && erOnline()) {
 				bilderKilde = 'server';
@@ -68,7 +79,7 @@
 			}
 		} catch (e) {
 			// Serveren kan være utilgjengelig — fall tilbake til lokalt bibliotek
-			if (bilderKilde === 'server' && lokalKopi) {
+			if (lokalKopi) {
 				addLog(`Serveren svarer ikke (${e}) — viser lokale filer.`);
 				bilderKilde = 'lokal';
 				bilder = await hentLokaleBilder();
@@ -82,38 +93,23 @@
 
 	async function hentServerBilder(): Promise<GalleriBilde[]> {
 		if (!app.detalj) return [];
-		const res = await fetch(prosjektUrl(app.detalj.year, app.detalj.name, 'bilder'));
-		if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-		const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-		const ut: GalleriBilde[] = [];
-		let ferdig = false;
-		while (!ferdig) {
-			const { value, done } = await reader.read();
-			if (done) break;
-			for (const linje of value.split('\n')) {
-				if (!linje.trim()) continue;
-				const obj = JSON.parse(linje);
-				if (obj.ferdig) {
-					ferdig = true;
-					break;
-				}
-				const b = obj as Bilde;
-				ut.push({
-					file: b.file,
-					subfolder: b.subfolder,
-					raw: b.raw,
-					rating: b.rating,
-					flag: b.flag,
-					tags: b.tags,
-					src: b.preview
-						? prosjektUrl(app.detalj.year, app.detalj.name, `preview/${b.preview}`)
-						: null,
-					kilde: 'server',
-					opplastet: true
-				});
-			}
-		}
-		return ut;
+		const data = await invoke<Bilde[]>('hent_server_bilder', {
+			injectUrl: app.injectUrl,
+			year: app.detalj.year,
+			project: app.detalj.name
+		});
+		return data.map((b) => ({
+			file: b.file,
+			subfolder: b.subfolder,
+			raw: b.raw,
+			rating: b.rating,
+			flag: b.flag,
+			tags: b.tags,
+			rotasjon: b.rotasjon ?? 0,
+			src: serverPreviewUrl(b),
+			kilde: 'server',
+			opplastet: true
+		}));
 	}
 
 	async function hentLokaleBilder(): Promise<GalleriBilde[]> {
@@ -140,6 +136,7 @@
 				rating: l.rating,
 				flag: l.flag,
 				tags: l.tags,
+				rotasjon: 0,
 				src: sti ? `preview://localhost/?sti=${encodeURIComponent(sti)}` : null,
 				kilde: 'lokal',
 				opplastet: l.uploaded
@@ -185,18 +182,16 @@
 					b.opplastet = true;
 				}
 				if (b.kilde === 'server' || b.opplastet) {
-					const res = await fetch(prosjektUrl(app.detalj.year, app.detalj.name, 'meta'), {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify({
-							file: b.file,
-							subfolder: b.subfolder,
-							rating,
-							tags,
-							flag
-						})
+					await invoke('server_meta', {
+						injectUrl: app.injectUrl,
+						year: app.detalj.year,
+						project: app.detalj.name,
+						file: b.file,
+						subfolder: b.subfolder,
+						rating,
+						tags,
+						flag
 					});
-					if (!res.ok) throw new Error(`HTTP ${res.status}`);
 				}
 			}
 		} catch (e) {
@@ -206,12 +201,92 @@
 		}
 	}
 
+	/* ---------------- storvisning ---------------- */
+
+	function apneStorvisning(index: number) {
+		viewerIndex = index;
+		viewerApen = true;
+	}
+
+	function stepViewer(delta: number) {
+		const neste = viewerIndex + delta;
+		if (neste >= 0 && neste < synlige.length) viewerIndex = neste;
+	}
+
+	async function roter(delta: number) {
+		if (!current) return;
+		// Visningsrotasjon i sesjonen; server-prosjekter lagres via /roter
+		current.rotasjon = (((current.rotasjon + delta) % 360) + 360) % 360;
+		if (current.kilde === 'server' && erOnline()) {
+			try {
+				const rotasjon = await invoke<number>('server_roter', {
+					injectUrl: app.injectUrl,
+					year: app.detalj?.year,
+					project: app.detalj?.name,
+					file: current.file,
+					subfolder: current.subfolder,
+					delta
+				});
+				current.rotasjon = rotasjon;
+			} catch (e) {
+				addLog(`Kunne ikke lagre rotasjon: ${e}`);
+			}
+		}
+	}
+
+	/** Avvis/behold flytter videre til neste (kun når tilstanden SETTES). */
+	function avvisOgGaaVidere(b: GalleriBilde) {
+		const satt = b.rating !== -1;
+		settMeta(b, b.rating === -1 ? 0 : -1, b.flag);
+		if (satt) stepViewer(1);
+	}
+
+	function beholdOgGaaVidere(b: GalleriBilde) {
+		const satt = !(b.flag && b.rating !== -1);
+		settMeta(b, b.rating, !(b.flag && b.rating !== -1));
+		if (satt) stepViewer(1);
+	}
+
+	const erTouch =
+		typeof matchMedia !== 'undefined' &&
+		(matchMedia('(hover: none)').matches || matchMedia('(pointer: coarse)').matches);
+
+	function isTextField(target: EventTarget | null): boolean {
+		if (!(target instanceof HTMLElement)) return false;
+		return (
+			target.tagName === 'INPUT' ||
+			target.tagName === 'TEXTAREA' ||
+			target.tagName === 'SELECT' ||
+			target.isContentEditable
+		);
+	}
+
+	function handleKeydown(event: KeyboardEvent) {
+		if (!viewerApen || event.defaultPrevented || isTextField(event.target)) return;
+		if (event.key === 'ArrowRight') stepViewer(1);
+		else if (event.key === 'ArrowLeft') stepViewer(-1);
+		else if (/^[0-5]$/.test(event.key) && current) {
+			settMeta(current, Number(event.key), current.flag);
+		} else if (event.key === 'x' && current) {
+			avvisOgGaaVidere(current);
+		} else if (event.key === 'v' && current) {
+			beholdOgGaaVidere(current);
+		} else if (event.key === 'r' && current) {
+			roter(90);
+		} else if (event.key === 'R' && current) {
+			roter(-90);
+		} else return;
+		event.preventDefault();
+	}
+
 	$effect(() => {
 		if (app.detalj) {
 			hentBilder();
 		}
 	});
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 <div class="stack">
 	<div class="topp">
@@ -242,47 +317,137 @@
 				{bilderKilde === 'lokal' ? 'lokale previews' : 'previews fra serveren'}
 			</span>
 		</div>
-		<div class="galleri">
-			{#each bilder.filter((b) => visRaa || !b.raw) as b (b.subfolder + '/' + b.file)}
-				<figure>
-					{#if b.src}
-						<img src={b.src} alt={b.file} loading="lazy" />
-					{:else}
-						<div class="ingen-preview">{b.file}</div>
-					{/if}
-					<figcaption>
-						<span class="filnavn {b.raw ? 'raafil' : ''}">{b.file}</span>
-						<span class="stjerner">
-							{#each [1, 2, 3, 4, 5] as n (n)}
-								<button
-									class="stjerne {b.rating >= n ? 'lyst' : ''}"
-									onclick={() => settMeta(b, b.rating === n ? 0 : n, b.flag)}
-									aria-label={`${b.file}: ${n} stjerner`}
-								>
-									★
-								</button>
-							{/each}
-							<button
-								class="mini {b.rating === -1 ? 'aktiv' : ''}"
-								onclick={() => settMeta(b, b.rating === -1 ? 0 : -1, b.flag)}
-								aria-label={`${b.file}: avvis`}
-							>
-								⛔
-							</button>
-							<button
-								class="mini {b.flag && b.rating !== -1 ? 'aktiv' : ''}"
-								onclick={() => settMeta(b, b.rating, !b.flag)}
-								aria-label={`${b.file}: plukket`}
-							>
-								🚩
-							</button>
+		<ul class="galleri">
+			{#each synlige as b, index (b.subfolder + '/' + b.file)}
+				<li class="kort" data-avvist={b.rating === -1} data-valgt={b.flag}>
+					<button
+						type="button"
+						class="ramme-knapp"
+						onclick={() => apneStorvisning(index)}
+						aria-label={`Åpne ${b.file} i storvisning`}
+					>
+						<span class="ramme">
+							{#if b.src}
+								<img src={b.src} alt={b.file} loading="lazy" />
+							{:else}
+								<span class="ingen-preview">{b.file}</span>
+							{/if}
 						</span>
-					</figcaption>
-				</figure>
+						<span class="kort-filnavn {b.raw ? 'raafil' : ''}">{b.file}</span>
+					</button>
+					<div class="kort-meta">
+						{#if b.rating === -1}
+							<span class="merke feil-merke">Avvist</span>
+						{:else}
+							<span class="merke {b.rating > 0 ? 'ok' : ''}">
+								{b.rating > 0 ? `${b.rating}★` : 'ikke vurdert'}
+							</span>
+						{/if}
+						{#if b.flag}
+							<span class="merke ok">🚩 Valgt</span>
+						{/if}
+					</div>
+				</li>
 			{/each}
-		</div>
+		</ul>
 	{/if}
 </div>
+
+<!-- Storvisning: navigering og hurtigtaster som bilde-inject -->
+<Dialog bind:open={viewerApen}>
+	<DialogBackdrop />
+	<DialogContent class="storvisning">
+		{#if current}
+			<div class="storvisning-rad">
+				<div class="stor-bilde">
+					{#if current.src}
+						<img
+							src={current.src}
+							alt={current.file}
+							style="transform: rotate({current.rotasjon ?? 0}deg){(current.rotasjon ?? 0) %
+								180 !==
+							0
+								? ' scale(1.415)'
+								: ''}"
+						/>
+					{:else}
+						<span class="ingen-preview">Ingen preview for {current.file}</span>
+					{/if}
+				</div>
+				<div class="stor-panel">
+					<DialogTitle class="stor-tittel">{current.file}</DialogTitle>
+					<p class="hint">
+						{current.subfolder} · bilde {viewerIndex + 1} av {synlige.length}
+					</p>
+
+					<div class="felt">
+						<span class="felt-leder">Vurdering</span>
+						<Rating
+							aria-label="Vurdering"
+							value={current.rating < 0 ? 0 : current.rating}
+							deselectable
+							onValueChange={(value) => settMeta(current, value ?? 0, current.flag)}
+						>
+							<RatingItem>
+								<StarIcon aria-hidden="true" />
+							</RatingItem>
+						</Rating>
+						<span class="hint snarvei-hint">Stjerner eller 0–5 på tastaturet</span>
+					</div>
+
+					<div class="felt">
+						<span class="felt-leder">Avvis / behold</span>
+						<div class="row">
+							<Button
+								data-variant={current.rating === -1 ? 'destructive' : undefined}
+								onclick={() => avvisOgGaaVidere(current)}
+							>
+								{current.rating === -1 ? 'Angre avvis' : 'Avvis (x)'}
+							</Button>
+							<Button data-variant="solid" onclick={() => beholdOgGaaVidere(current)}>
+								{current.flag && current.rating !== -1 ? 'Angre valg' : 'Valgt (v)'}
+							</Button>
+						</div>
+						<span class="hint snarvei-hint">
+							x avviser, v flagger — begge går videre til neste bilde.
+						</span>
+					</div>
+
+					<div class="felt">
+						<span class="felt-leder">Rotasjon</span>
+						<div class="row">
+							<Button
+								class="liten"
+								onclick={() => roter(-90)}
+								aria-label="Roter mot klokken"
+							>
+								<RotateCcwIcon aria-hidden="true" size={14} />
+							</Button>
+							<Button class="liten" onclick={() => roter(90)} aria-label="Roter med klokken">
+								<RotateCwIcon aria-hidden="true" size={14} />
+							</Button>
+							<span class="hint snarvei-hint">r med klokken, R mot klokken</span>
+						</div>
+					</div>
+
+					<div class="row stor-knapper">
+						<Button disabled={viewerIndex === 0} onclick={() => stepViewer(-1)}>
+							<ChevronLeftIcon aria-hidden="true" size={14} />
+							Forrige
+						</Button>
+						<Button
+							disabled={viewerIndex >= synlige.length - 1}
+							onclick={() => stepViewer(1)}
+						>
+							Neste
+							<ChevronRightIcon aria-hidden="true" size={14} />
+						</Button>
+					</div>
+				</div>
+			</div>
+		{/if}
+	</DialogContent>
+</Dialog>
 
 <style>
 	.topp {
@@ -301,11 +466,14 @@
 		margin-inline-start: auto;
 	}
 
-	/* Samme galleri-grid som bilde-inject, med hardt 2-kolonne-fallback. */
+	/* Samme galleri som bilde-inject: flate kort, ramme-knapp, status-merker */
 	.galleri {
 		display: grid;
 		grid-template-columns: repeat(2, 1fr);
 		gap: 0.75rem;
+		list-style: none;
+		margin: 0;
+		padding: 0;
 	}
 
 	@supports (grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr))) {
@@ -314,39 +482,50 @@
 		}
 	}
 
-	figure {
-		margin: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-	}
-
-	img,
-	.ingen-preview {
-		width: 100%;
-		aspect-ratio: 3 / 2;
-		object-fit: cover;
-		border-radius: var(--ui-radius);
-		background: var(--ui-muted);
-	}
-
-	.ingen-preview {
-		display: grid;
-		place-items: center;
-		font-size: 0.7rem;
-		color: var(--ui-muted-foreground);
-		padding: 0.5rem;
-		text-align: center;
-		word-break: break-all;
-	}
-
-	figcaption {
+	.kort {
 		display: flex;
 		flex-direction: column;
 		gap: 0.25rem;
 	}
 
-	.filnavn {
+	.kort[data-avvist='true'] {
+		opacity: 0.55;
+	}
+
+	.kort[data-valgt='true'] .ramme {
+		outline: 2px solid var(--ui-primary);
+		outline-offset: 1px;
+	}
+
+	.ramme-knapp {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		padding: 0;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		text-align: left;
+	}
+
+	.ramme {
+		display: block;
+		width: 100%;
+		aspect-ratio: 3 / 2;
+		overflow: hidden;
+		border-radius: var(--ui-radius);
+		background: var(--ui-muted);
+	}
+
+	.ramme img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.kort-filnavn {
 		font-size: 0.7rem;
 		color: var(--ui-muted-foreground);
 		font-family: var(--ui-font-mono, ui-monospace, monospace);
@@ -355,43 +534,104 @@
 		white-space: nowrap;
 	}
 
-	.filnavn.raafil {
+	.kort-filnavn.raafil {
 		opacity: 0.6;
 	}
 
-	.stjerner {
+	.kort-meta {
 		display: flex;
+		gap: 0.5rem;
 		align-items: center;
-		gap: 0.1rem;
 	}
 
-	button.stjerne,
-	button.mini {
-		border: none;
-		background: none;
-		cursor: pointer;
-		padding: 0 0.1rem;
-		font-size: 0.9rem;
-		line-height: 1;
-	}
-
-	.stjerne {
+	.merke {
+		font-size: 0.72rem;
 		color: var(--ui-muted-foreground);
-		opacity: 0.5;
 	}
 
-	.stjerne.lyst {
-		color: var(--ui-rating-color);
-		opacity: 1;
+	.merke.ok {
+		color: var(--ui-primary);
+		font-weight: 600;
 	}
 
-	.mini {
-		font-size: 0.8rem;
-		opacity: 0.45;
+	.merke.feil-merke {
+		color: var(--ui-destructive);
+		font-weight: 600;
 	}
 
-	.mini.aktiv {
-		opacity: 1;
+	.ingen-preview {
+		display: grid;
+		place-items: center;
+		width: 100%;
+		height: 100%;
+		font-size: 0.7rem;
+		color: var(--ui-muted-foreground);
+		padding: 0.5rem;
+		text-align: center;
+		word-break: break-all;
+	}
+
+	:global(.storvisning) {
+		width: min(64rem, calc(100vw - 3rem));
+		max-height: calc(100vh - 3rem);
+	}
+
+	.storvisning-rad {
+		display: flex;
+		gap: 1rem;
+		flex-wrap: wrap;
+	}
+
+	.stor-bilde {
+		flex: 1.6;
+		min-width: min(20rem, 100%);
+		display: grid;
+		place-items: center;
+		background: var(--ui-muted);
+		border-radius: var(--ui-radius);
+		overflow: hidden;
+		max-height: calc(100vh - 8rem);
+	}
+
+	.stor-bilde img {
+		max-width: 100%;
+		max-height: calc(100vh - 9rem);
+		object-fit: contain;
+		transition: transform 0.15s ease;
+	}
+
+	.stor-panel {
+		flex: 1;
+		min-width: min(14rem, 100%);
+		display: flex;
+		flex-direction: column;
+		gap: 0.9rem;
+	}
+
+	:global(.stor-tittel) {
+		font-size: 1rem;
+		margin: 0;
+	}
+
+	.felt {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.felt-leder {
+		font-size: 0.75rem;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		color: var(--ui-muted-foreground);
+	}
+
+	.snarvei-hint {
+		font-size: 0.72rem;
+	}
+
+	.stor-knapper {
+		margin-top: 0.4rem;
 	}
 
 	:global(button.liten) {

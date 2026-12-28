@@ -36,7 +36,10 @@ jobs:
 
       - name: Bygg frontend
         run: |
-          npm ci
+          # npm install (ikke ci): lock-filer med file:-tarball eller feil
+          # resolved/integrity (npm repacker tarballen) repareres mot
+          # packumentet her, med NPM_TOKEN-lesing fra GitHub Packages
+          npm install
           npm run build
         env:
           # NPM_TOKEN (PAT med read:packages) vinner hvis den er satt;

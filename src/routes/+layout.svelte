@@ -3,6 +3,7 @@
 	import HovedMeny from '#lib/components/nav/hoved-meny.svelte';
 	import ImportDrawer from '#lib/components/import-drawer.svelte';
 	import '@ui-sdk/core/web.css';
+	import '@arnstadfredrik/bilde-ui/tema.css';
 	import '../app.css';
 	import type { LayoutProps } from './$types';
 

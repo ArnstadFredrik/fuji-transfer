@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ChevronDownIcon, SearchIcon, XIcon } from '@lucide/svelte';
 	import { Input } from '@ui-sdk/svelte/input';
-	import { ArSGruppe as AarsGruppe } from '@arnstadfredrik/bilde-ui';
+	import { ArSGruppe } from '@arnstadfredrik/bilde-ui';
 	import { app, fmtSize, matcher, type ProjectInfo } from '../appstate.svelte';
 
 	let sok = $state('');
@@ -89,7 +89,7 @@
 		</p>
 	{:else}
 		{#each aarGrupper as gruppe (gruppe.aar)}
-			<AarsGruppe aar={gruppe.aar} antall={gruppe.prosjekter.length} tvungenApen={sokAktiv}>
+			<ArSGruppe aar={gruppe.aar} antall={gruppe.prosjekter.length} tvungenApen={sokAktiv}>
 				<ul class="tre">
 					{#each gruppe.prosjekter as rad (rad.year + rad.name)}
 						<li>
@@ -127,7 +127,7 @@
 						</li>
 					{/each}
 				</ul>
-			</AarsGruppe>
+			</ArSGruppe>
 		{/each}
 	{/if}
 </div>

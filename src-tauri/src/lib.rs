@@ -240,16 +240,17 @@ fn import_folder(
     let cfg = SyncConfig {
         library_root: expand_dir(&dir),
         client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
-        project,
+        project: Some(project),
         year,
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),
     };
 
     let handle = app.clone();
+    let navn = cfg.project.clone().unwrap_or_default();
     std::thread::spawn(move || {
         let res =
             fc::run_folder_import(&cfg, &expand_dir(&source_dir), &|ev| map_event(ev, &handle));
-        finish_job(&handle, &cfg.project, res);
+        finish_job(&handle, &navn, res);
     });
     Ok(())
 }
@@ -276,16 +277,17 @@ fn import_files(
     let cfg = SyncConfig {
         library_root: expand_dir(&dir),
         client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
-        project,
+        project: Some(project),
         year,
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),
     };
     let paths: Vec<PathBuf> = files.iter().map(|f| expand_dir(f)).collect();
 
     let handle = app.clone();
+    let navn = cfg.project.clone().unwrap_or_default();
     std::thread::spawn(move || {
         let res = fc::run_files_import(&cfg, &paths, &|ev| map_event(ev, &handle));
-        finish_job(&handle, &cfg.project, res);
+        finish_job(&handle, &navn, res);
     });
     Ok(())
 }

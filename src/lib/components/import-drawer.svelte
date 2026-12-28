@@ -3,13 +3,8 @@
 	import { ChevronDownIcon, FolderInputIcon, XIcon } from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Input } from '@ui-sdk/svelte/input';
-	import {
-		Progress,
-		ProgressIndicator,
-		ProgressTrack
-	} from '@ui-sdk/svelte/progress';
-	import { app, addLog, erIGang, matcher, type FileProgress, type ServerProject } from '../appstate.svelte';
-	import { StatusIkon } from '@arnstadfredrik/bilde-ui';
+		import { app, addLog, erIGang, matcher, type FileProgress, type ServerProject } from '../appstate.svelte';
+	import { FremdriftRad, StatusIkon } from '@arnstadfredrik/bilde-ui';
 
 	/** Desktop-status → pakkens FilFremdrift (StatusIkon velger ikon). */
 	function statusTilFremdrift(f: FileProgress) {
@@ -197,11 +192,7 @@
 				{/if}
 			</div>
 			{#if fremdrift !== null}
-				<Progress value={fremdrift} max={100} aria-label="Fremdrift">
-					<ProgressTrack>
-						<ProgressIndicator />
-					</ProgressTrack>
-				</Progress>
+				<FremdriftRad verdi={fremdrift} maks={100} />
 			{/if}
 		</div>
 

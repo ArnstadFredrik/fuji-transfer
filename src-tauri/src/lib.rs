@@ -995,6 +995,26 @@ fn handter_push_all_args(args: &[String]) -> bool {
     true
 }
 
+/// Live-status for serverens bakgrunnsjobber (GET /api/jobbko) —
+/// samme data som web-UI-ens Innstillinger → Jobber.
+#[tauri::command]
+async fn hent_jobbko(inject_url: String) -> Result<serde_json::Value, String> {
+    let url = format!("{}/api/jobbko", inject_url.trim_end_matches('/'));
+    tauri::async_runtime::spawn_blocking(move || {
+        let resp = ureq::get(&url)
+            .timeout(std::time::Duration::from_secs(30))
+            .call()
+            .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
+        if resp.status() != 200 {
+            return Err(format!("serveren svarte {}", resp.status()));
+        }
+        resp.into_json::<serde_json::Value>()
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
+}
+
 #[tauri::command]
 fn sync_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
@@ -1053,6 +1073,7 @@ pub fn run() {
             sync_running,
             sett_bakgrunnsjobb_cmd,
             bakgrunnsjobb_aktiv,
+            hent_jobbko,
             default_dir
         ])
         .register_asynchronous_uri_scheme_protocol("preview", |_ctx, request, responder| {

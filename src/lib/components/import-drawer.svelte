@@ -7,6 +7,8 @@
 		app,
 		addLog,
 		erIGang,
+		startJobb,
+		avsluttJobb,
 		matcher,
 		type FileProgress,
 		type ServerProject
@@ -112,6 +114,7 @@
 		app.errorText = '';
 		minimer = false;
 		app.drawer = { modus: 'kjorer', source, files };
+		startJobb(files ? 'filer' : 'mappe', project, ar);
 		if (files) {
 			invoke('import_files', {
 				files,
@@ -123,6 +126,7 @@
 			}).catch((e) => {
 				app.phase = 'failed';
 				app.errorText = String(e);
+				avsluttJobb('feilet', null, app.errorText);
 				addLog(`Feil: ${app.errorText}`);
 			});
 		} else {
@@ -136,6 +140,7 @@
 			}).catch((e) => {
 				app.phase = 'failed';
 				app.errorText = String(e);
+				avsluttJobb('feilet', null, app.errorText);
 				addLog(`Feil: ${app.errorText}`);
 			});
 		}
@@ -148,6 +153,7 @@
 		app.project = valgt.name;
 		app.phase = 'pushing';
 		app.statusText = `Flytter til ${valgt.name} …`;
+		startJobb('mappe', valgt.name, valgt.year ?? staging.year);
 		invoke('assign_staging', {
 			staging: staging.path,
 			dir: app.dir,
@@ -157,6 +163,7 @@
 		}).catch((e) => {
 			app.phase = 'failed';
 			app.errorText = String(e);
+			avsluttJobb('feilet', null, app.errorText);
 			addLog(`Feil: ${app.errorText}`);
 		});
 	}

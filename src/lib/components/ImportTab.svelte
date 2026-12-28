@@ -9,7 +9,7 @@
 		UsbIcon
 	} from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
-	import { app, addLog, erIGang, erOnline } from '../appstate.svelte';
+	import { app, addLog, erIGang, erOnline, startJobb, avsluttJobb } from '../appstate.svelte';
 
 	type MountInfo = { path: string; name: string; kind: 'kamera' | 'sd' | 'usb' | 'disk' };
 
@@ -57,6 +57,7 @@
 		app.currentFiles = [];
 		app.statusText = 'Venter på kameraet …';
 		app.drawer = { modus: 'kjorer', source: 'kamera', files: null };
+		startJobb('kamera', app.project || 'Staging', null);
 		try {
 			// Prosjektet velges i draweren når filene er på Mac-en
 			await invoke('start_sync', {
@@ -70,6 +71,7 @@
 			app.phase = 'failed';
 			app.errorText = String(e);
 			app.drawer = null;
+			avsluttJobb('feilet', null, app.errorText);
 			addLog(`Feil: ${app.errorText}`);
 		}
 	}

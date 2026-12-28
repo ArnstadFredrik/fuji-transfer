@@ -28,6 +28,21 @@ export type FileProgress = {
 	årsak?: string;
 };
 
+export type Jobb = {
+	id: number;
+	kilde: 'kamera' | 'mappe' | 'filer';
+	prosjekt: string;
+	aar: number | null;
+	startet: number;
+	status: 'kjoerer' | 'ferdig' | 'feilet';
+	/** plassert / hoppet-over / opplastet / feilet */
+	placed: number;
+	skipped: number;
+	uploaded: number;
+	failed: number;
+	tekst?: string;
+};
+
 export type SyncEvent = {
 	type: string;
 	camera?: string;
@@ -43,6 +58,53 @@ export type SyncEvent = {
 	reason?: string;
 	text?: string;
 };
+
+/** Start en ny jobb i jobblisten; returnerer id (lagres i app.aktivJobbId). */
+export function startJobb(
+	kilde: Jobb['kilde'],
+	prosjekt: string,
+	aar: number | null
+): number {
+	const id = Date.now();
+	app.jobber = [
+		{
+			id,
+			kilde,
+			prosjekt,
+			aar,
+			startet: Date.now(),
+			status: 'kjoerer' as const,
+			placed: 0,
+			skipped: 0,
+			uploaded: 0,
+			failed: 0
+		},
+		...app.jobber
+	].slice(0, 20);
+	app.aktivJobbId = id;
+	return id;
+}
+
+/** Marker jobb som ferdig/feilet med statistikk fra Done-eventet. */
+export function avsluttJobb(
+	status: Jobb['status'],
+	stat: { placed: number; skipped: number; uploaded: number; failed: number } | null,
+	tekst?: string
+): void {
+	app.jobber = app.jobber.map((j) =>
+		j.id === app.aktivJobbId
+			? {
+					...j,
+					status,
+					placed: stat?.placed ?? j.placed,
+					skipped: stat?.skipped ?? j.skipped,
+					uploaded: stat?.uploaded ?? j.uploaded,
+					failed: stat?.failed ?? j.failed,
+					tekst
+				}
+			: j
+	);
+}
 
 export type ProjectInfo = {
 	year: number;
@@ -87,6 +149,9 @@ export const app = $state({
 	serverProjects: [] as ServerProject[],
 	treeFetchedAt: null as number | null,
 	// Monterte volum som er oppdaget men ikke håndtert ennå
+	/** Opplastings-/importjobber (jobblisten i Innstillinger). */
+	jobber: [] as Jobb[],
+	aktivJobbId: 0 as number,
 	nyeMonterte: [] as string[],
 	// Åpnet prosjekt i detaljvisning
 	detalj: null as { year: number; name: string; onServer: boolean } | null,

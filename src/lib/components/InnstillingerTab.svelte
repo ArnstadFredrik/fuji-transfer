@@ -83,6 +83,31 @@
 			henterDuplikater = false;
 		}
 	}
+
+	type KoJobb = {
+		navn: string;
+		status: 'kjoerer' | 'i-ko' | 'tom';
+		trengNy?: boolean;
+		sist: { start: number; varighet_ms: number; status: 'ok' | 'feil' } | null;
+	};
+
+	let henterKo = $state(false);
+	let jobbko = $state<KoJobb[] | null>(null);
+
+	async function hentJobbko() {
+		if (!erOnline()) return;
+		henterKo = true;
+		try {
+			const v = await invoke<{ jobber: KoJobb[] }>('hent_jobbko', {
+				injectUrl: app.injectUrl
+			});
+			jobbko = v.jobber;
+		} catch (e) {
+			addLog(`Kunne ikke hente jobbko: ${e}`);
+		} finally {
+			henterKo = false;
+		}
+	}
 </script>
 
 <div class="stack">
@@ -160,6 +185,57 @@
 		</p>
 	</section>
 
+	<!-- Jobber: appens opplastings-/importjobber + serverens jobbko -->
+	<section class="kort">
+		<h2>Jobber</h2>
+		{#if app.jobber.length > 0}
+			<ul class="jobbeliste">
+				{#each app.jobber as jobb (jobb.id)}
+					<li data-status={jobb.status}>
+						<span class="jobb-navn">
+							{jobb.prosjekt || 'Staging'}
+							<span class="jobb-kilde">{jobb.kilde === 'kamera' ? 'kamera' : jobb.kilde === 'mappe' ? 'mappe' : 'filer'}</span>
+						</span>
+						<span class="jobb-status">
+							{#if jobb.status === 'kjoerer'}
+								Kjører …
+							{:else if jobb.status === 'feilet'}
+								Feilet{jobb.tekst ? ` — ${jobb.tekst}` : ''}
+							{:else}
+								{jobb.placed} plassert · {jobb.uploaded} opplastet · {jobb.skipped} hoppet over{jobb.failed > 0 ? ` · ${jobb.failed} feilet` : ''}
+							{/if}
+						</span>
+						<span class="jobb-tid">{new Date(jobb.startet).toLocaleTimeString('nb-NO')}</span>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="hint">Ingen opplastingsjobber ennå.</p>
+		{/if}
+
+		<div class="row">
+			<Button
+				class="liten"
+				onclick={hentJobbko}
+				disabled={!erOnline() || henterKo}
+			>
+				{henterKo ? 'Henter …' : 'Serverens bakgrunnsjobber'}
+			</Button>
+		</div>
+		{#each jobbko ?? [] as j (j.navn)}
+			<div class="ko-rad">
+				<span class="ko-navn">{j.navn}</span>
+				<span class="ko-status" data-status={j.status}>
+					{#if j.status === 'kjoerer'}Kjører{:else if j.status === 'i-ko'}I kø{:else}Tom{/if}
+					{#if j.sist}
+						· sist {new Date(j.sist.start * 1000).toLocaleTimeString('nb-NO')}
+						({j.sist.status === 'ok' ? 'ok' : 'feil'})
+					{/if}
+				</span>
+			</div>
+		{/each}
+	</section>
+
 	<!-- Duplikater: samme innhold (SHA-256) lagret flere steder på serveren.
 	     Les-only, som web-uiens Innstillinger → Duplikater. -->
 	<section class="kort">
@@ -232,6 +308,82 @@
 	.online {
 		color: var(--ui-primary);
 		font-weight: 600;
+	}
+
+	.jobbeliste {
+		list-style: none;
+		margin: 0 0 0.75rem;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.jobbeliste li {
+		display: flex;
+		flex-direction: column;
+		gap: 0.1rem;
+		padding: 0.45rem 0.6rem;
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+	}
+
+	.jobbeliste li[data-status='kjoerer'] {
+		border-color: var(--ui-primary);
+	}
+
+	.jobbeliste li[data-status='feilet'] {
+		border-color: var(--ui-destructive);
+	}
+
+	.jobb-navn {
+		font-weight: 600;
+		font-size: 0.85rem;
+	}
+
+	.jobb-kilde {
+		margin-inline-start: 0.4rem;
+		font-size: 0.7rem;
+		font-weight: 400;
+		color: var(--ui-muted-foreground);
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+	}
+
+	.jobb-status {
+		font-size: 0.78rem;
+		color: var(--ui-muted-foreground);
+	}
+
+	.jobbeliste li[data-status='feilet'] .jobb-status {
+		color: var(--ui-destructive);
+	}
+
+	.jobb-tid {
+		font-size: 0.7rem;
+		color: var(--ui-muted-foreground);
+	}
+
+	.ko-rad {
+		display: flex;
+		gap: 0.6rem;
+		align-items: baseline;
+		font-size: 0.8rem;
+		margin-block-start: 0.3rem;
+	}
+
+	.ko-navn {
+		font-family: var(--ui-font-mono, ui-monospace, monospace);
+		min-width: 12rem;
+	}
+
+	.ko-status[data-status='kjoerer'] {
+		color: var(--ui-primary);
+		font-weight: 600;
+	}
+
+	.ko-status[data-status='i-ko'] {
+		color: var(--ui-muted-foreground);
 	}
 
 	.dupgruppe {

@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-	import { app, addLog, type SyncEvent } from '#lib/appstate.svelte';
+	import {
+		app,
+		addLog,
+		startJobb,
+		avsluttJobb,
+		type SyncEvent
+	} from '#lib/appstate.svelte';
 	import ImportTab from '#lib/components/ImportTab.svelte';
 	import ProsjekterTab from '#lib/components/ProsjekterTab.svelte';
 	import ProsjektDetalj from '#lib/components/ProsjektDetalj.svelte';
@@ -136,6 +142,12 @@
 				}
 				break;
 			case 'done':
+				avsluttJobb('ferdig', {
+					placed: ev.count ?? 0,
+					skipped: Math.round(ev.total ?? 0),
+					uploaded: Math.round(ev.done ?? 0),
+					failed: ev.year ?? 0
+				});
 				app.phase = 'done';
 				app.statusText = `Ferdig: ${ev.count ?? 0} plassert, ${ev.total ?? 0} hoppet over, ${ev.done ?? 0} pushet, ${ev.year ?? 0} feilet.`;
 				addLog(app.statusText);

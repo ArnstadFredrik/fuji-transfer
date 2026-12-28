@@ -2,6 +2,20 @@
 
 Retningslinjer for agenter/sesjoner som jobber i dette repoet.
 
+## Opplastingsmål: Bilde Inject
+
+Overførte bilder lastes opp til bilde-inject-appen på hjemmeserveren.
+**Hele maskin-API-kontrakten — inkludert hash-algoritmen for
+duplikatdeteksjon — ligger i bilde-inject-repoet:**
+[docs/api.md](https://github.com/ArnstadFredrik/bilde-inject/blob/main/docs/api.md)
+(lokalt: `/opt/data/repos/bilde-inject/docs/api.md`).
+
+Kortversjon: SHA-256 over hele filen (rå bytes, ingen normalisering,
+64 små hex-tegn). Bruk `POST /api/import/hash-sjekk` FØR opplasting
+(batch, opptil 1000 hasher) og dropp duplikatene; last så opp resten med
+`POST /api/import/fil` og `hash`-feltet. Les api.md før du skriver
+opplastingskode — ikke gjenoppfinn kontrakten her.
+
 ## Struktur
 
 - `crates/fuji-sys` — FFI mot libfuji (C). Bygger `libfuji/` (submodule: libfuji + libpict + fp) statisk med `cc`. C-shim i `c/shim.c` implementerer frontend-hooks og layout-sikre accessorer — **repliker aldri C-struct-layout i Rust**; `PtpRuntime`/`PtpObjectInfo`/`PtpArray` er opake.

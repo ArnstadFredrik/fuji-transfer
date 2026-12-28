@@ -1,10 +1,21 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
-	import { ChevronDownIcon, FolderInputIcon, XIcon } from '@lucide/svelte';
+	import { FolderInputIcon, LoaderCircleIcon, XIcon } from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Input } from '@ui-sdk/svelte/input';
-		import { app, addLog, erIGang, matcher, type FileProgress, type ServerProject } from '../appstate.svelte';
-	import { FremdriftRad, StatusIkon } from '@arnstadfredrik/bilde-ui';
+	import {
+		app,
+		addLog,
+		erIGang,
+		matcher,
+		type FileProgress,
+		type ServerProject
+	} from '../appstate.svelte';
+	import { Drawer, FremdriftRad, StatusIkon } from '@arnstadfredrik/bilde-ui';
+
+	// Minimer-tilstand: holder seg mellom filer i samme økt, nullstilles
+	// når en ny jobb starter
+	let minimer = $state(false);
 
 	/** Desktop-status → pakkens FilFremdrift (StatusIkon velger ikon). */
 	function statusTilFremdrift(f: FileProgress) {
@@ -99,6 +110,7 @@
 		app.phase = 'downloading';
 		app.currentFiles = [];
 		app.errorText = '';
+		minimer = false;
 		app.drawer = { modus: 'kjorer', source, files };
 		if (files) {
 			invoke('import_files', {
@@ -149,20 +161,38 @@
 		});
 	}
 
-	/** Samlet fremdrift for filene som lastes nå. */
-	const fremdrift = $derived.by(() => {
-		const aktive = app.currentFiles.filter((f) => f.state === 'downloading');
-		if (aktive.length === 0) return null;
-		const done = aktive.reduce((a, f) => a + Math.min(f.done, f.total), 0);
-		const total = aktive.reduce((a, f) => a + f.total, 0);
-		return total > 0 ? Math.round((done / total) * 100) : 0;
+	/** Hvor mange filer er fullt håndtert (lastet opp / hoppet over). */
+	const ferdige = $derived(
+		app.currentFiles.filter((f) => f.state === 'ferdig' || f.state === 'skipped').length
+	);
+
+	/** Totalfremdrift: importert+ opplastede teller, i fil-steps. */
+	const totalFremdrift = $derived.by(() => {
+		if (app.currentFiles.length === 0) return null;
+		const poeng = app.currentFiles.reduce((a, f) => {
+			// ferdig=2 (importert+opplastet), importert/hash/laster-opp=1, skipped=2
+			if (f.state === 'ferdig' || f.state === 'skipped') return a + 2;
+			return a + 1;
+		}, 0);
+		return Math.round((poeng * 100) / (app.currentFiles.length * 2));
+	});
+
+	const totalTekst = $derived.by(() => {
+		const antall = app.currentFiles.length;
+		const lastetOpp = app.currentFiles.filter((f) => f.state === 'ferdig').length;
+		const importert = app.currentFiles.filter((f) => f.state === 'importert').length;
+		if (lastetOpp === antall && antall > 0) return `Alt lastet opp (${antall})`;
+		const deler = [`Importert ${app.currentFiles.length - importert}/${antall}`];
+		if (lastetOpp > 0) deler.push(`Opplastet ${lastetOpp}`);
+		return deler.join(' · ');
 	});
 
 	$effect(() => {
-		// Ny drawer-økt: nullstill valget
+		// Ny drawer-økt: nullstill valget og vis innholdet
 		if (app.drawer?.modus === 'klar') {
 			sok = '';
 			valgt = null;
+			minimer = false;
 		}
 	});
 
@@ -172,29 +202,34 @@
 </script>
 
 {#if app.drawer || app.staging || app.phase === 'downloading' || app.phase === 'pushing' || app.phase === 'waiting' || app.phase === 'connected' || app.phase === 'registered'}
-	<aside class="drawer" aria-label="Importstatus">
-		<div class="hode">
-			<div class="hode-rad">
-				<FolderInputIcon class="ikon" aria-hidden="true" />
-				<span class="tittel">
-					{#if app.staging}
-						Velg prosjekt — {app.staging.files} filer venter
-					{:else if app.drawer?.modus === 'klar'}
-						Importer til prosjekt
-					{:else}
-						{app.statusText}
-					{/if}
-				</span>
-				{#if !app.staging && app.phase !== 'downloading' && app.phase !== 'pushing'}
-					<button class="lukk" aria-label="Lukk" onclick={lukk}>
-						<XIcon aria-hidden="true" size={14} />
-					</button>
-				{/if}
-			</div>
-			{#if fremdrift !== null}
-				<FremdriftRad verdi={fremdrift} maks={100} />
+	<Drawer ariaLabel="Importstatus" dataFase={app.phase} minimerbar bind:minimer>
+		{#snippet tittel()}
+			{#if erIGang()}<LoaderCircleIcon class="spin" aria-hidden="true" />{/if}
+			{#if app.staging}
+				Velg prosjekt — {app.staging.files} filer venter
+			{:else if app.drawer?.modus === 'klar'}
+				Importer til prosjekt
+			{:else}
+				{app.statusText}
 			{/if}
-		</div>
+		{/snippet}
+		{#snippet verktoy()}
+			{#if !app.staging && app.phase !== 'downloading' && app.phase !== 'pushing'}
+				<button class="lukk" aria-label="Lukk" onclick={lukk}>
+					<XIcon size={14} aria-hidden="true" />
+				</button>
+			{/if}
+		{/snippet}
+		{#snippet under()}
+			<!-- Status i toppen: synlig også når draweren er minimert -->
+			{#if app.currentFiles.length > 0}
+				<div class="statusfelt">
+					{#if totalFremdrift !== null}
+						<FremdriftRad verdi={totalFremdrift} maks={100} tekst={totalTekst} detaljer={app.statusText} />
+					{/if}
+				</div>
+			{/if}
+		{/snippet}
 
 		<!-- Klar-modus: kilde + prosjektvalg (fuzzy) + start -->
 		{#if app.drawer?.modus === 'klar'}
@@ -337,57 +372,12 @@
 				På kameraet: velg PC AUTO SAVE i WIRELESS TRANSFER-menyen og bekreft.
 			</p>
 		{/if}
-	</aside>
+	</Drawer>
 {/if}
 
 <style>
-	.drawer {
-		position: fixed;
-		inset-block-end: 1rem;
-		inset-inline-end: 1rem;
-		z-index: 40;
-		width: min(24rem, calc(100vw - 2rem));
-		max-height: 75vh;
-		display: flex;
-		flex-direction: column;
-		background: var(--ui-background);
-		border: 1px solid var(--ui-border);
-		border-radius: var(--ui-radius);
-		box-shadow: var(--ui-shadow, 0 4px 16px rgba(0, 0, 0, 0.25));
-		overflow: hidden;
-	}
-
-	.hode {
-		position: sticky;
-		inset-block-start: 0;
-		flex: none;
-		padding: 0.5rem 0.75rem;
-		border-block-end: 1px solid var(--ui-border);
-		background: var(--ui-background);
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-	}
-
-	.hode-rad {
-		display: flex;
-		gap: 0.5rem;
-		align-items: center;
-		font-size: 0.85rem;
-		font-weight: 600;
-	}
-
-	.hode :global(svg.ikon) {
-		width: 0.9rem;
-		height: 0.9rem;
-		flex: none;
-	}
-
-	.tittel {
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	.statusfelt {
+		padding: 0.35rem 0 0.15rem;
 	}
 
 	.lukk {
@@ -397,11 +387,26 @@
 		cursor: pointer;
 		padding: 0.2rem;
 		border-radius: var(--ui-radius);
+		display: inline-flex;
 	}
 
 	.lukk:hover {
 		background: var(--ui-muted);
 		color: var(--ui-foreground);
+	}
+
+	:global(.drawer .hode svg.spin),
+	:global(svg.spin) {
+		width: 0.9rem;
+		height: 0.9rem;
+		flex: none;
+		animation: roter 1.2s linear infinite;
+	}
+
+	@keyframes roter {
+		to {
+			transform: rotate(360deg);
+		}
 	}
 
 	.innhold {

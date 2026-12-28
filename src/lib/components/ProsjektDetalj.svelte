@@ -10,7 +10,7 @@
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
 	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
-	import { BildeRating, Breadcrumbs, Filterbar } from '@arnstadfredrik/bilde-ui';
+	import { BildeGrid, BildeKort, BildeRating, Breadcrumbs, Filterbar } from '@arnstadfredrik/bilde-ui';
 	import AvvisKnapp from './prosjekt/avvis-knapp.svelte';
 	import BeholdKnapp from './prosjekt/behold-knapp.svelte';
 
@@ -366,30 +366,18 @@
 				klikk for storvisning
 			</span>
 		</div>
-		<ul class="galleri">
+		<BildeGrid>
 			{#each synlige as b, index (b.subfolder + '/' + b.file)}
-				<li class="kort" data-avvist={b.rating === -1} data-valgt={b.flag}>
-					<button
-						type="button"
-						class="ramme-knapp"
-						onclick={() => apneStorvisning(index)}
-						aria-label={`Åpne ${b.file} i storvisning`}
-					>
-						<span class="ramme">
-							{#if b.src}
-								<img
-									src={b.src}
-									alt={b.file}
-									loading={index < 12 ? 'eager' : 'lazy'}
-									fetchpriority={index < 12 ? 'high' : 'auto'}
-								/>
-							{:else}
-								<span class="ingen-preview">{b.file}</span>
-							{/if}
-						</span>
-						<span class="kort-filnavn {b.raw ? 'raafil' : ''}">{b.file}</span>
-					</button>
-					<div class="kort-meta">
+				<BildeKort
+					filnavn={b.file}
+					src={b.src}
+					avvist={b.rating === -1}
+					valgt={b.flag}
+					eager={index < 12}
+					filnavnKlasse={b.raw ? 'raafil' : ''}
+					onAapne={() => apneStorvisning(index)}
+				>
+					{#snippet meta()}
 						{#if b.rating === -1}
 							<span class="merke feil-merke">Avvist</span>
 						{:else}
@@ -405,10 +393,10 @@
 								<CopyIcon aria-hidden="true" size={11} /> Duplikat
 							</span>
 						{/if}
-						</div>
-				</li>
+					{/snippet}
+				</BildeKort>
 			{/each}
-		</ul>
+		</BildeGrid>
 	{/if}
 </div>
 
@@ -531,82 +519,40 @@
 		margin-inline-start: auto;
 	}
 
-	/* Samme galleri som bilde-inject: flate kort, ramme-knapp, status-merker */
-	.galleri {
-		display: grid;
-		grid-template-columns: repeat(2, 1fr);
-		gap: 0.75rem;
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-
-	@supports (grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr))) {
-		.galleri {
-			grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr));
-		}
-	}
-
-	.kort {
-		display: flex;
-		flex-direction: column;
+	/* Fuji-varianter av pakkens BildeKort (målrettet via data-slot):
+	   strukturen kommer fra @arnstadfredrik/bilde-ui, detaljene her. */
+	:global([data-slot='bilde-kort']) {
 		gap: 0.25rem;
 	}
 
-	.kort[data-avvist='true'] {
+	:global([data-slot='bilde-kort'][data-avvist='true']) {
 		opacity: 0.55;
 	}
 
-	.kort[data-valgt='true'] .ramme {
+	:global([data-slot='bilde-kort'][data-valgt='true'] .ramme) {
 		outline: 2px solid var(--ui-primary);
 		outline-offset: 1px;
 	}
 
-	.ramme-knapp {
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
-		padding: 0;
-		border: none;
-		background: none;
-		color: inherit;
-		font: inherit;
-		cursor: pointer;
-		text-align: left;
-	}
-
-	.ramme {
-		display: block;
+	:global([data-slot='bilde-kort'] .ramme) {
 		width: 100%;
 		aspect-ratio: 3 / 2;
-		overflow: hidden;
 		border-radius: var(--ui-radius);
 		background: var(--ui-muted);
 	}
 
-	.ramme img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-
-	.kort-filnavn {
+	:global([data-slot='bilde-kort'] .kort-filnavn) {
 		font-size: 0.7rem;
 		color: var(--ui-muted-foreground);
 		font-family: var(--ui-font-mono, ui-monospace, monospace);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 
-	.kort-filnavn.raafil {
+	:global([data-slot='bilde-kort'] .kort-filnavn.raafil) {
 		opacity: 0.6;
 	}
 
-	.kort-meta {
-		display: flex;
+	:global([data-slot='bilde-kort'] .kort-meta) {
 		gap: 0.5rem;
-		align-items: center;
 	}
 
 	.merke {

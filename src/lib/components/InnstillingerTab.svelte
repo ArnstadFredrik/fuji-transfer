@@ -97,6 +97,20 @@
 			<FieldLabel>Standard år (tomt = første bildes dato)</FieldLabel>
 			<Input bind:value={app.yearText} placeholder="2026" inputmode="numeric" disabled={erIGang()} />
 		</Field>
+		<div class="row">
+			<Checkbox id="bakgrunnsjobb" bind:checked={bakgrunnsjobb} disabled={erIGang()} />
+			<Label for="bakgrunnsjobb">Bakgrunnsopplasting når appen er lukket</Label>
+		</div>
+		<p class="hint">
+			LaunchAgent kjører hvert 5. minutt og pusher uopplastede filer til
+			serveren — bare når appen ikke kjører (lås mot overlapp).
+			{#if erDev()}
+				Dev-versjonen fjerner jobben automatisk ved stop.
+			{/if}
+			{#if bakgrunnsFeil}
+				<span class="hint feil-tekst">{bakgrunnsFeil}</span>
+			{/if}
+		</p>
 	</section>
 
 	<!-- Duplikater: samme innhold (SHA-256) lagret flere steder på serveren.

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ChevronDownIcon, SearchIcon, XIcon } from '@lucide/svelte';
 	import { Input } from '@ui-sdk/svelte/input';
-	import { ArSGruppe } from '@arnstadfredrik/bilde-ui';
+	import { ArSGruppe, Tomt } from '@arnstadfredrik/bilde-ui';
 	import { app, fmtSize, matcher, type ProjectInfo } from '../appstate.svelte';
 
 	let sok = $state('');
@@ -82,11 +82,9 @@
 	</div>
 
 	{#if rader.length === 0}
-		<p class="tom">
-			{sokAktiv
+		<Tomt>{sokAktiv
 				? `Ingen prosjekter matcher «${sok}».`
-				: 'Ingen prosjekter ennå. Importer bilder på Import-fanen.'}
-		</p>
+				: 'Ingen prosjekter ennå. Importer bilder på Import-fanen.'}</Tomt>
 	{:else}
 		{#each aarGrupper as gruppe (gruppe.aar)}
 			<ArSGruppe aar={gruppe.aar} antall={gruppe.prosjekter.length} tvungenApen={sokAktiv}>
@@ -245,8 +243,4 @@
 		border-color: var(--ui-primary);
 	}
 
-	.tom {
-		color: var(--ui-muted-foreground);
-		font-size: 0.9rem;
-	}
 </style>

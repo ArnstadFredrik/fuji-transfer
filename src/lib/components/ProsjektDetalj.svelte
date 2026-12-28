@@ -10,7 +10,7 @@
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
 	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
-	import { BildeGrid, BildeKort, BildeRating, Breadcrumbs, Filterbar } from '@arnstadfredrik/bilde-ui';
+	import { BildeGrid, BildeKort, BildeRating, Breadcrumbs, Filterbar, Merke, Tomt } from '@arnstadfredrik/bilde-ui';
 	import AvvisKnapp from './prosjekt/avvis-knapp.svelte';
 	import BeholdKnapp from './prosjekt/behold-knapp.svelte';
 
@@ -385,11 +385,11 @@
 	</div>
 
 	{#if !kanVise}
-		<p class="tom">Prosjektet finnes verken lokalt eller på serveren.</p>
+		<Tomt>Prosjektet finnes verken lokalt eller på serveren.</Tomt>
 	{:else if feiltekst}
 		<p class="feil">Kunne ikke hente bilder: {feiltekst}</p>
 	{:else if bilder.length === 0 && !laster}
-		<p class="tom">Ingen bilder ennå.</p>
+		<Tomt>Ingen bilder ennå.</Tomt>
 	{:else}
 		<div class="row verktoy">
 			<Filterbar bind:minRating bind:flagModus bind:visAvviste bind:kunRaw />
@@ -412,19 +412,17 @@
 				>
 					{#snippet meta()}
 						{#if b.rating === -1}
-							<span class="merke feil-merke">Avvist</span>
+							<Merke variant="feil">Avvist</Merke>
 						{:else}
-							<span class="merke {b.rating > 0 ? 'ok' : ''}">
+							<Merke variant={b.rating > 0 ? 'ok' : 'nøytral'}>
 								{b.rating > 0 ? `${b.rating}★` : 'ikke vurdert'}
-							</span>
+							</Merke>
 						{/if}
 						{#if b.flag}
-							<span class="merke ok">🚩 Valgt</span>
+							<Merke variant="ok">🚩 Valgt</Merke>
 						{/if}
 						{#if b.duplikatAv}
-							<span class="merke duplikat" title={`Samme innhold finnes også: ${b.duplikatAv}`}>
-								<CopyIcon aria-hidden="true" size={11} /> Duplikat
-							</span>
+							<Merke variant="advarsel" ikon={CopyIcon} title={`Samme innhold finnes også: ${b.duplikatAv}`}>Duplikat</Merke>
 						{/if}
 					{/snippet}
 				</BildeKort>
@@ -588,33 +586,9 @@
 		gap: 0.5rem;
 	}
 
-	.merke {
-		font-size: 0.72rem;
-		color: var(--ui-muted-foreground);
-	}
-
-	.merke.ok {
-		color: var(--ui-primary);
-		font-weight: 600;
-	}
-
 	.stor-status {
 		font-size: 0.85rem;
 		margin: 0;
-	}
-
-	.merke.duplikat {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.25rem;
-		color: var(--ui-warning, #b45309);
-		font-size: 0.72rem;
-		font-weight: 600;
-	}
-
-	.merke.feil-merke {
-		color: var(--ui-destructive);
-		font-weight: 600;
 	}
 
 	.ingen-preview {
@@ -697,7 +671,6 @@
 		padding: 0.3rem 0.8rem;
 	}
 
-	.tom,
 	.feil {
 		color: var(--ui-muted-foreground);
 		font-size: 0.9rem;

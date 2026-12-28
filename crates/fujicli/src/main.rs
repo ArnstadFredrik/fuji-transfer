@@ -172,7 +172,7 @@ fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
     let cfg = fuji_core::SyncConfig {
         library_root: dir.into(),
         client_name: "fujicli".into(),
-        project: project.clone(),
+        project: Some(project.clone()),
         year: None,
         inject_url: None,
     };

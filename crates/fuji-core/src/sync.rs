@@ -18,8 +18,9 @@ pub struct SyncConfig {
     pub library_root: PathBuf,
     /// Klientnavn — kameraet parkobles og søker senere etter dette navnet
     pub client_name: String,
-    /// Prosjektnavn (kreves; mappenavn under år-mappen)
-    pub project: String,
+    /// Prosjektnavn; None = staging — filene lagres `.fuji-transfer/staging/`
+    /// og flyttes til valgt prosjekt med [`flytt_staging_til_prosjekt`]
+    pub project: Option<String>,
     /// Manuelt år — None: første bildes EXIF-/PTP-år brukes for hele prosjektet
     pub year: Option<u32>,
     /// bilde-inject base-URL; None = offline (lagres bare lokalt)
@@ -47,6 +48,12 @@ pub enum SyncEvent {
         file: String,
         year: u32,
         mappe: &'static str,
+    },
+    /// Kamera-synk uten prosjekt: filene legges i staging til prosjektet er valgt
+    Staging {
+        path: String,
+        year: u32,
+        files: usize,
     },
     DownloadStarted {
         file: String,
@@ -532,7 +539,6 @@ pub fn run_camera_sync(
     on_event: &dyn Fn(SyncEvent),
 ) -> Result<(usize, usize, usize, usize), Error> {
     crate::reset_cancel();
-    let project = sanitize_project(&cfg.project);
     std::fs::create_dir_all(&cfg.library_root)?;
 
     on_event(SyncEvent::Message("Venter på kamera (PC AutoSave) …"));
@@ -553,13 +559,38 @@ pub fn run_camera_sync(
             .and_then(|f| crate::year_from_ptp_date(&f.date_created))
             .unwrap_or_else(|| crate::today_date().parse().unwrap_or(2026))
     });
-    let project_dir = cfg.library_root.join(year.to_string()).join(&project);
 
-    let mut state = load_state(&cfg.library_root);
-    let project_state = state.projects.entry(project.clone()).or_default();
-    if project_state.year.is_none() {
-        project_state.year = Some(year);
-    }
+    // Prosjekt: valgt på forhånd → rett inn i `<aar>/<prosjekt>/`; ellers
+    // staging (`.fuji-transfer/staging/…`) og prosjektet velges etterpå.
+    let project = cfg
+        .project
+        .as_deref()
+        .map(sanitize_project)
+        .filter(|p| !p.is_empty());
+    let target_base = match &project {
+        Some(p) => {
+            let dir = cfg.library_root.join(year.to_string()).join(p);
+            on_event(SyncEvent::Message("Laster ned til prosjektet …"));
+            dir
+        }
+        None => {
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let dir = cfg
+                .library_root
+                .join(".fuji-transfer")
+                .join("staging")
+                .join(format!("kamera-{ms}"));
+            on_event(SyncEvent::Staging {
+                path: dir.to_string_lossy().to_string(),
+                year,
+                files: files.iter().filter(|f| !f.is_directory()).count(),
+            });
+            dir
+        }
+    };
 
     let mut placed = 0usize;
     let mut skipped = 0usize;
@@ -571,7 +602,7 @@ pub fn run_camera_sync(
             continue;
         }
         let sub = if f.is_raw() { "raw" } else { "bilde" };
-        let target_dir = project_dir.join(sub);
+        let target_dir = target_base.join(sub);
         std::fs::create_dir_all(&target_dir)?;
         let target = target_dir.join(&f.filename);
 
@@ -605,9 +636,12 @@ pub fn run_camera_sync(
                     };
                     let _ = std::fs::remove_file(&tmp);
                     placed += 1;
-                    let ps = state.projects.entry(project.clone()).or_default();
-                    ps.year = Some(year);
-                    save_state(&cfg.library_root, &state)?;
+                    if let Some(p) = &project {
+                        let mut state = load_state(&cfg.library_root);
+                        let ps = state.projects.entry(p.clone()).or_default();
+                        ps.year = Some(year);
+                        save_state(&cfg.library_root, &state)?;
+                    }
                     on_event(SyncEvent::LocalFilePlaced {
                         file: final_path
                             .file_name()
@@ -631,16 +665,17 @@ pub fn run_camera_sync(
         }
 
         // Fortløpende push av det som ligger lokalt og ikke er lastet opp
-        if let Some(url) = &cfg.inject_url {
-            let (p, f2) = push_pending_project(&cfg.library_root, year, &project, url, on_event)?;
+        // (bare med valgt prosjekt — staging flyttes og pushes ved valg)
+        if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
+            let (p, f2) = push_pending_project(&cfg.library_root, year, p, url, on_event)?;
             uploaded += p;
             failed += f2;
         }
     }
 
     // Last opp resten som står igjen (f.eks. avbrutte tidligere økter)
-    if let Some(url) = &cfg.inject_url {
-        let (p, f2) = push_pending_project(&cfg.library_root, year, &project, url, on_event)?;
+    if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
+        let (p, f2) = push_pending_project(&cfg.library_root, year, p, url, on_event)?;
         uploaded += p;
         failed += f2;
     }
@@ -657,6 +692,92 @@ pub fn run_camera_sync(
         failed,
     });
     Ok((placed, skipped, uploaded, failed))
+}
+
+/// Flytt filene fra en staging-mappe (`.fuji-transfer/staging/…`) inn i et
+/// prosjekt (`<aar>/<prosjekt>/raw|bilde`), og push hvis online.
+/// Returnerer (flyttet, hoppet over, pushet, feilet).
+pub fn flytt_staging_til_prosjekt(
+    library_root: &Path,
+    staging: &Path,
+    year: u32,
+    project: &str,
+    inject_url: Option<&str>,
+    on_event: &dyn Fn(SyncEvent),
+) -> Result<(usize, usize, usize, usize), Error> {
+    crate::reset_cancel();
+    let project = sanitize_project(project);
+    if project.is_empty() {
+        return Err(Error::InvalidResponse("prosjektnavn mangler"));
+    }
+    let mut moved = 0usize;
+    let mut skipped = 0usize;
+    for sub in ["raw", "bilde"] {
+        let from_dir = staging.join(sub);
+        let to_dir = library_root.join(year.to_string()).join(&project).join(sub);
+        let rd = match std::fs::read_dir(&from_dir) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        std::fs::create_dir_all(&to_dir)?;
+        for entry in rd.flatten() {
+            let fra = entry.path();
+            if !fra.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let til = to_dir.join(&name);
+            if til.exists()
+                && std::fs::metadata(&fra).map(|m| m.len()).unwrap_or(0)
+                    == std::fs::metadata(&til).map(|m| m.len()).unwrap_or(0)
+            {
+                // Allerede der (samme størrelse) — dropp stagede kopien
+                let _ = std::fs::remove_file(&fra);
+                skipped += 1;
+                continue;
+            }
+            if std::fs::rename(&fra, &til).is_err() {
+                copy_unique(&fra, &to_dir, &name)?;
+                let _ = std::fs::remove_file(&fra);
+            }
+            moved += 1;
+            on_event(SyncEvent::LocalFilePlaced {
+                file: name,
+                year,
+                mappe: if sub == "raw" { "raw" } else { "bilde" },
+            });
+        }
+    }
+    // Rydd staging-mappen hvis tom (raw/ + bilde/ + roten)
+    for p in [
+        staging.join("raw"),
+        staging.join("bilde"),
+        staging.to_path_buf(),
+    ] {
+        let _ = std::fs::remove_dir(&p);
+    }
+
+    let mut state = load_state(library_root);
+    let ps = state.projects.entry(project.clone()).or_default();
+    ps.year = Some(year);
+    save_state(library_root, &state)?;
+
+    let mut uploaded = 0usize;
+    let mut failed = 0usize;
+    if let Some(url) = inject_url {
+        let (p, f2) = push_pending_project(library_root, year, &project, url, on_event)?;
+        uploaded = p;
+        failed = f2;
+        let _ = refresh_server_tree(library_root, url, on_event);
+    }
+
+    on_event(SyncEvent::Done {
+        placed: moved,
+        skipped,
+        uploaded,
+        failed,
+    });
+    Ok((moved, skipped, uploaded, failed))
 }
 
 /* ---------------- mappe-import (minnekort / USB-montert) ---------------- */
@@ -720,7 +841,6 @@ fn ingest_paths(
     on_event: &dyn Fn(SyncEvent),
 ) -> Result<(usize, usize, usize, usize), Error> {
     crate::reset_cancel();
-    let project = sanitize_project(&cfg.project);
     std::fs::create_dir_all(&cfg.library_root)?;
 
     on_event(SyncEvent::ImportStarted {
@@ -744,13 +864,33 @@ fn ingest_paths(
             .map(|p| crate::year_from_file(p))
             .unwrap_or_else(|| crate::today_date().parse().unwrap_or(2026))
     });
-    let project_dir = cfg.library_root.join(year.to_string()).join(&project);
 
-    let mut state = load_state(&cfg.library_root);
-    let project_state = state.projects.entry(project.clone()).or_default();
-    if project_state.year.is_none() {
-        project_state.year = Some(year);
-    }
+    // Prosjekt: valgt → rett plassering; ellers staging (som kamerakilden)
+    let project = cfg
+        .project
+        .as_deref()
+        .map(sanitize_project)
+        .filter(|p| !p.is_empty());
+    let target_base = match &project {
+        Some(p) => cfg.library_root.join(year.to_string()).join(p),
+        None => {
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let dir = cfg
+                .library_root
+                .join(".fuji-transfer")
+                .join("staging")
+                .join(format!("import-{ms}"));
+            on_event(SyncEvent::Staging {
+                path: dir.to_string_lossy().to_string(),
+                year,
+                files: media.len(),
+            });
+            dir
+        }
+    };
 
     let mut placed = 0usize;
     let mut skipped = 0usize;
@@ -769,14 +909,20 @@ fn ingest_paths(
             "bilde"
         };
         let size = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
-        let target = project_dir.join(sub).join(&name);
+        let target = target_base.join(sub).join(&name);
 
         if target.exists() && std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0) == size {
             skipped += 1;
             on_event(SyncEvent::Skipped { file: name });
         } else {
-            let final_path = copy_unique(src, &project_dir.join(sub), &name)?;
+            let final_path = copy_unique(src, &target_base.join(sub), &name)?;
             placed += 1;
+            if let Some(p) = &project {
+                let mut state = load_state(&cfg.library_root);
+                let ps = state.projects.entry(p.clone()).or_default();
+                ps.year = Some(year);
+                save_state(&cfg.library_root, &state)?;
+            }
             on_event(SyncEvent::LocalFilePlaced {
                 file: final_path
                     .file_name()
@@ -788,16 +934,16 @@ fn ingest_paths(
             });
         }
 
-        if let Some(url) = &cfg.inject_url {
-            let (p, f2) = push_pending_project(&cfg.library_root, year, &project, url, on_event)?;
+        if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
+            let (p, f2) = push_pending_project(&cfg.library_root, year, p, url, on_event)?;
             uploaded += p;
             failed += f2;
         }
     }
 
     // Resten av prosjektet som ikke er lastet opp
-    if let Some(url) = &cfg.inject_url {
-        let (p, f2) = push_pending_project(&cfg.library_root, year, &project, url, on_event)?;
+    if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
+        let (p, f2) = push_pending_project(&cfg.library_root, year, p, url, on_event)?;
         uploaded += p;
         failed += f2;
     }

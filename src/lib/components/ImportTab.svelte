@@ -3,21 +3,10 @@
 	import { getCurrentWebview } from '@tauri-apps/api/webview';
 	import { FolderInputIcon } from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
-	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
-	import { Field, FieldLabel } from '@ui-sdk/svelte/field';
-	import { Input } from '@ui-sdk/svelte/input';
-	import {
-		Progress,
-		ProgressIndicator,
-		ProgressTrack
-	} from '@ui-sdk/svelte/progress';
 	import { app, addLog, erIGang, erOnline } from '../appstate.svelte';
 
 	// Monterte volum som er kjent fra før (ikke foreslå igjen)
 	let kjente = $state<string[]>([]);
-	// Dialog for import av droppede filer / montert volum
-	let dialog = $state<{ source: string; files: string[] | null } | null>(null);
-	let dialogProject = $state('');
 	let dragOver = $state(false);
 
 	async function listMounts() {
@@ -36,62 +25,22 @@
 		}
 	}
 
-	async function importKilde(source: string, files: string[] | null) {
-		if (!app.project.trim()) {
-			addLog('Prosjektnavn mangler — fyll det inn i dialogen.');
-			return;
-		}
-		app.phase = 'downloading';
-		app.currentFiles = [];
-		app.errorText = '';
-		try {
-			if (files) {
-				await invoke('import_files', {
-					files,
-					dir: app.dir,
-					project: app.project.trim(),
-					year: app.yearText.trim() ? Number(app.yearText.trim()) : null,
-					clientName: app.clientName || null,
-					injectUrl: app.injectUrl || null
-				});
-			} else {
-				await invoke('import_folder', {
-					sourceDir: source,
-					dir: app.dir,
-					project: app.project.trim(),
-					year: app.yearText.trim() ? Number(app.yearText.trim()) : null,
-					clientName: app.clientName || null,
-					injectUrl: app.injectUrl || null
-				});
-			}
-			// Håndtert — ikke foreslå samme volum igjen
-			app.nyeMonterte = app.nyeMonterte.filter((m) => m !== source);
-			dialog = null;
-		} catch (e) {
-			app.phase = 'failed';
-			app.errorText = String(e);
-			addLog(`Feil: ${app.errorText}`);
-		}
-	}
-
-	function aapneDialog(source: string, files: string[] | null) {
-		dialog = { source, files };
-		dialogProject = app.project;
+	/** Åpne draweren i klar-modus (filer eller mappe som kilde). */
+	function aapneDrawer(source: string, files: string[] | null) {
+		app.drawer = { modus: 'klar', source, files };
 	}
 
 	async function startCamera() {
 		app.errorText = '';
-		if (!app.project.trim()) {
-			app.errorText = 'Prosjektnavn mangler.';
-			return;
-		}
 		app.phase = 'waiting';
 		app.currentFiles = [];
 		app.statusText = 'Venter på kameraet …';
+		app.drawer = { modus: 'kjorer', source: 'kamera', files: null };
 		try {
+			// Prosjektet velges i draweren når filene er på Mac-en
 			await invoke('start_sync', {
 				dir: app.dir,
-				project: app.project.trim(),
+				project: null,
 				year: app.yearText.trim() ? Number(app.yearText.trim()) : null,
 				clientName: app.clientName || null,
 				injectUrl: app.injectUrl || null
@@ -99,6 +48,7 @@
 		} catch (e) {
 			app.phase = 'failed';
 			app.errorText = String(e);
+			app.drawer = null;
 			addLog(`Feil: ${app.errorText}`);
 		}
 	}
@@ -107,15 +57,6 @@
 		await invoke('cancel_sync');
 		addLog('Avbryter …');
 	}
-
-	/** Samlet fremdrift for filene som lastes nå. */
-	const fremdrift = $derived.by(() => {
-		const aktive = app.currentFiles.filter((f) => f.state === 'downloading');
-		if (aktive.length === 0) return null;
-		const done = aktive.reduce((a, f) => a + Math.min(f.done, f.total), 0);
-		const total = aktive.reduce((a, f) => a + f.total, 0);
-		return total > 0 ? Math.round((done / total) * 100) : 0;
-	});
 
 	// Tauri drag & drop — filer/mapper droppet på import-fanen
 	$effect(() => {
@@ -131,9 +72,9 @@
 				if (paths.length === 1) {
 					const p = paths[0];
 					const erMappe = !/\.[a-z0-9]+$/i.test(p.split('/').pop() ?? '');
-					aapneDialog(p, erMappe ? null : [p]);
+					aapneDrawer(p, erMappe ? null : [p]);
 				} else {
-					aapneDialog(paths[0], paths);
+					aapneDrawer(paths[0], paths);
 				}
 			}
 		});
@@ -149,57 +90,13 @@
 </script>
 
 <div class="stack">
-	<!-- Import-dialog: nytt prosjektnavn eller velg eksisterende -->
-	{#if dialog}
-		<Dialog open>
-			<DialogBackdrop />
-			<DialogContent class="dialog">
-				<DialogTitle>Importer til prosjekt</DialogTitle>
-				<p data-slot="hint">
-					Kilde: {dialog.files ? `${dialog.files.length} filer` : dialog.source}
-				</p>
-				<Field>
-					<FieldLabel>Prosjektnavn</FieldLabel>
-					<Input bind:value={dialogProject} placeholder="F.eks. Ferie 2026" autocomplete="off" />
-				</Field>
-				{#if app.serverProjects.length > 0}
-					<p data-slot="hint">Eksisterende på serveren:</p>
-					<div class="eksisterende">
-						{#each app.serverProjects.slice(0, 12) as sp (sp.year + sp.name)}
-							<Button
-								class="eksisterende-lenke {dialogProject === sp.name ? 'valgt' : ''}"
-								onclick={() => (dialogProject = sp.name)}
-							>
-								{sp.year}/{sp.name}
-							</Button>
-						{/each}
-					</div>
-				{/if}
-				<div class="row">
-					<Button
-						data-variant="solid"
-						disabled={!dialogProject.trim() || erIGang()}
-						onclick={() => {
-							if (!dialog) return;
-							app.project = dialogProject.trim();
-							importKilde(dialog.source, dialog.files);
-						}}
-					>
-						Importer
-					</Button>
-					<Button onclick={() => (dialog = null)}>Avbryt</Button>
-				</div>
-			</DialogContent>
-		</Dialog>
-	{/if}
-
 	<!-- Nytt montert volum-forslag -->
-	{#if !erIGang() && app.nyeMonterte.length > 0 && !dialog}
-		<section class="kort" data-variant="forslag">
+	{#if !erIGang() && app.nyeMonterte.length > 0}
+		<section class="forslag">
 			{#each app.nyeMonterte as m (m)}
 				<div class="forslags-rad">
 					<span><strong>{m}</strong> er montert</span>
-					<Button class="liten" onclick={() => aapneDialog(m, null)}>Importer …</Button>
+					<Button class="liten" onclick={() => aapneDrawer(m, null)}>Importer …</Button>
 					<Button
 						class="liten"
 						onclick={() => {
@@ -219,7 +116,7 @@
 		data-slot="file-input-dropzone"
 		data-drag-over={dragOver ? '' : undefined}
 		disabled={erIGang()}
-		onclick={() => aapneDialog(app.dir, null)}
+		onclick={() => aapneDrawer('', null)}
 	>
 		<FolderInputIcon class="ikon" aria-hidden="true" />
 		{#if erIGang()}
@@ -248,38 +145,10 @@
 				<span data-slot="hint" class="online">online</span>
 			{/if}
 		</div>
-		{#if fremdrift !== null}
-			<Progress value={fremdrift} max={100} aria-label="Nedlastingsfremdrift">
-				<ProgressTrack>
-					<ProgressIndicator />
-				</ProgressTrack>
-			</Progress>
-		{/if}
 		{#if app.errorText}
 			<p class="feiltekst">{app.errorText}</p>
 		{/if}
 	</section>
-
-	<!-- Filer i gang -->
-	{#if app.currentFiles.length > 0}
-		<section class="kort">
-			<h2>Filer</h2>
-			<ul data-slot="file-input-list">
-				{#each app.currentFiles as f (f.name)}
-					<li data-slot="file-input-item">
-						<span class="filnavn">{f.name}</span>
-						{#if f.state === 'skipped'}
-							<span class="status-merke">finnes fra før</span>
-						{:else if f.state === 'done'}
-							<span class="status-merke ok">ferdig</span>
-						{:else}
-							<span class="status-merke">{Math.round((f.done * 100) / (f.total || 1))}%</span>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-		</section>
-	{/if}
 
 	<!-- Logg -->
 	{#if app.log.length > 0}
@@ -295,29 +164,10 @@
 </div>
 
 <style>
-	:global(.dialog) {
-		width: min(34rem, 92vw);
-		max-height: 80vh;
-		overflow-y: auto;
-	}
-
-	.kort {
-		background: var(--ui-background);
-		border: 1px solid var(--ui-border);
-		border-radius: var(--ui-radius);
-		padding: 1rem;
-	}
-
-	.kort[data-variant='forslag'] {
-		border-color: var(--ui-primary);
-	}
-
-	.kort h2 {
-		margin: 0 0 0.6rem;
-		font-size: 0.8rem;
-		text-transform: uppercase;
-		letter-spacing: 0.08em;
-		color: var(--ui-muted-foreground);
+	.forslag {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
 	}
 
 	.forslags-rad {
@@ -332,18 +182,6 @@
 		flex: 1;
 		min-width: 8rem;
 		word-break: break-all;
-	}
-
-	.eksisterende {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem;
-		margin-block-end: 0.6rem;
-	}
-
-	:global(button.eksisterende-lenke.valgt) {
-		border-color: var(--ui-primary);
-		color: var(--ui-primary);
 	}
 
 	:global(button.dropzone) {
@@ -361,6 +199,18 @@
 		margin: 0.15rem 0;
 	}
 
+	.kort {
+		padding: 1rem 0.25rem;
+	}
+
+	.kort h2 {
+		margin: 0 0 0.6rem;
+		font-size: 0.8rem;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		color: var(--ui-muted-foreground);
+	}
+
 	.status {
 		margin: 0 0 0.6rem;
 		font-weight: 500;
@@ -376,28 +226,9 @@
 		font-size: 0.9rem;
 	}
 
-	.status-merke {
-		font-size: 0.75rem;
-		color: var(--ui-muted-foreground);
-	}
-
-	.status-merke.ok {
-		color: var(--ui-primary);
-		font-weight: 600;
-	}
-
 	.online {
 		color: var(--ui-primary);
 		font-weight: 600;
-	}
-
-	.filnavn {
-		flex: 1;
-		font-family: var(--ui-font-mono, ui-monospace, monospace);
-		font-size: 0.85rem;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 
 	.logg {

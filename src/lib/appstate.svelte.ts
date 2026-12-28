@@ -74,11 +74,37 @@ export const app = $state({
 	// Monterte volum som er oppdaget men ikke håndtert ennå
 	nyeMonterte: [] as string[],
 	// Åpnet prosjekt i detaljvisning
-	detalj: null as { year: number; name: string; onServer: boolean } | null
+	detalj: null as { year: number; name: string; onServer: boolean } | null,
+	// Import-drawer: 'klar' = filer valgt, målet velges; 'kjorer' = jobb i gang
+	drawer: null as null | { modus: 'klar' | 'kjorer'; source: string; files: string[] | null },
+	// Kilder uten prosjekt ennå (staging) — flyttes når prosjektet er valgt
+	staging: null as null | { path: string; year: number; files: number }
 });
 
 export function erIGang(): boolean {
 	return app.phase !== 'idle' && app.phase !== 'done' && app.phase !== 'failed';
+}
+
+export function drawerSynlig(): boolean {
+	return app.drawer !== null || app.staging !== null || erIGang();
+}
+
+/** Fuzzy: delstreng eller tegn i rekkefølge (subsekvens), på navn eller år. */
+export function matcher(navn: string, aar: number, sokt: string): boolean {
+	const sokt2 = sokt.trim().toLowerCase();
+	if (!sokt2) return true;
+	const n = navn.toLowerCase();
+	const a = String(aar);
+	const subsekvens = (tekst: string): boolean => {
+		let i = 0;
+		for (const tegn of sokt2) {
+			i = tekst.indexOf(tegn, i);
+			if (i === -1) return false;
+			i += 1;
+		}
+		return true;
+	};
+	return n.includes(sokt2) || a.includes(sokt2) || subsekvens(n) || subsekvens(a);
 }
 
 export function erOnline(): boolean {

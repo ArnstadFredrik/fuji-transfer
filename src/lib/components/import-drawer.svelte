@@ -1,0 +1,461 @@
+<script lang="ts">
+	import { invoke } from '@tauri-apps/api/core';
+	import { ChevronDownIcon, FolderInputIcon, XIcon } from '@lucide/svelte';
+	import { Button } from '@ui-sdk/svelte/button';
+	import { Input } from '@ui-sdk/svelte/input';
+	import {
+		Progress,
+		ProgressIndicator,
+		ProgressTrack
+	} from '@ui-sdk/svelte/progress';
+	import { app, addLog, matcher, type ServerProject } from '../appstate.svelte';
+
+	// Prosjektvalg i draweren (fuzzy: navn eller år, subsekvens)
+	let sok = $state('');
+	let valgt = $state<{ year: number | null; name: string } | null>(null);
+
+	const kandidater = $derived.by(() => {
+		// Slå sammen lokale og server-prosjekter; år-badge
+		const ut = new Map<string, { year: number; name: string; imageCount: number | null }>();
+		for (const sp of app.serverProjects) {
+			ut.set(`${sp.year}|${sp.name}`, sp);
+		}
+		for (const p of app.projects) {
+			const n = `${p.year}|${p.name}`;
+			if (!ut.has(n)) ut.set(n, { year: p.year, name: p.name, imageCount: p.files });
+		}
+		return [...ut.values()]
+			.filter((sp) => matcher(sp.name, sp.year, sok))
+			.sort((a, b) => b.year - a.year || a.name.localeCompare(b.name))
+			.slice(0, 12);
+	});
+
+	/** Valgt eksisterende treffer søket — ellers er dette et nytt prosjekt. */
+	const erNytt = $derived(sok.trim().length > 0 && !kandidater.some((k) => k.name === sok.trim()));
+
+	function velg(name: string, year: number | null) {
+		valgt = { name, year };
+		sok = name;
+	}
+
+	function startFraDrawer() {
+		if (!app.drawer || !valgt) return;
+		const { source, files } = app.drawer;
+		const project = valgt.name;
+		app.project = project;
+		app.phase = 'downloading';
+		app.currentFiles = [];
+		app.errorText = '';
+		app.drawer = { modus: 'kjorer', source, files };
+		if (files) {
+			invoke('import_files', {
+				files,
+				dir: app.dir,
+				project,
+				year: valgt.year ?? (app.yearText.trim() ? Number(app.yearText.trim()) : null),
+				clientName: app.clientName || null,
+				injectUrl: app.injectUrl || null
+			}).catch((e) => {
+				app.phase = 'failed';
+				app.errorText = String(e);
+				addLog(`Feil: ${app.errorText}`);
+			});
+		} else {
+			invoke('import_folder', {
+				sourceDir: source,
+				dir: app.dir,
+				project,
+				year: valgt.year ?? (app.yearText.trim() ? Number(app.yearText.trim()) : null),
+				clientName: app.clientName || null,
+				injectUrl: app.injectUrl || null
+			}).catch((e) => {
+				app.phase = 'failed';
+				app.errorText = String(e);
+				addLog(`Feil: ${app.errorText}`);
+			});
+		}
+	}
+
+	function flyttStaging() {
+		if (!app.staging || !valgt) return;
+		const staging = app.staging;
+		app.staging = null;
+		app.project = valgt.name;
+		app.phase = 'pushing';
+		app.statusText = `Flytter til ${valgt.name} …`;
+		invoke('assign_staging', {
+			staging: staging.path,
+			dir: app.dir,
+			project: valgt.name,
+			year: valgt.year ?? staging.year,
+			injectUrl: app.injectUrl || null
+		}).catch((e) => {
+			app.phase = 'failed';
+			app.errorText = String(e);
+			addLog(`Feil: ${app.errorText}`);
+		});
+	}
+
+	/** Samlet fremdrift for filene som lastes nå. */
+	const fremdrift = $derived.by(() => {
+		const aktive = app.currentFiles.filter((f) => f.state === 'downloading');
+		if (aktive.length === 0) return null;
+		const done = aktive.reduce((a, f) => a + Math.min(f.done, f.total), 0);
+		const total = aktive.reduce((a, f) => a + f.total, 0);
+		return total > 0 ? Math.round((done / total) * 100) : 0;
+	});
+
+	$effect(() => {
+		// Ny drawer-økt: nullstill valget
+		if (app.drawer?.modus === 'klar') {
+			sok = '';
+			valgt = null;
+		}
+	});
+
+	function lukk() {
+		app.drawer = null;
+	}
+</script>
+
+{#if app.drawer || app.staging || app.phase === 'downloading' || app.phase === 'pushing' || app.phase === 'waiting' || app.phase === 'connected' || app.phase === 'registered'}
+	<aside class="drawer" aria-label="Importstatus">
+		<div class="hode">
+			<div class="hode-rad">
+				<FolderInputIcon class="ikon" aria-hidden="true" />
+				<span class="tittel">
+					{#if app.staging}
+						Velg prosjekt — {app.staging.files} filer venter
+					{:else if app.drawer?.modus === 'klar'}
+						Importer til prosjekt
+					{:else}
+						{app.statusText}
+					{/if}
+				</span>
+				{#if !app.staging && app.phase !== 'downloading' && app.phase !== 'pushing'}
+					<button class="lukk" aria-label="Lukk" onclick={lukk}>
+						<XIcon aria-hidden="true" size={14} />
+					</button>
+				{/if}
+			</div>
+			{#if fremdrift !== null}
+				<Progress value={fremdrift} max={100} aria-label="Fremdrift">
+					<ProgressTrack>
+						<ProgressIndicator />
+					</ProgressTrack>
+				</Progress>
+			{/if}
+		</div>
+
+		<!-- Klar-modus: kilde + prosjektvalg (fuzzy) + start -->
+		{#if app.drawer?.modus === 'klar'}
+			<div class="innhold">
+				{#if !app.drawer.files && !app.drawer.source}
+					<Input
+						bind:value={app.drawer.source}
+						placeholder="Sti til mappe, f.eks. /Volumes/SD-kort"
+						aria-label="Kildemappe"
+						autocomplete="off"
+					/>
+				{:else}
+					<p class="hint">
+						Kilde: {app.drawer.files
+							? `${app.drawer.files.length} filer`
+							: app.drawer.source}
+					</p>
+				{/if}
+				<Input
+					bind:value={sok}
+					placeholder="Prosjektnavn — søk eller skriv nytt"
+					aria-label="Prosjektnavn"
+					autocomplete="off"
+				/>
+				{#if kandidater.length > 0}
+					<ul class="kandidater">
+						{#each kandidater as k (k.year + k.name)}
+							<li>
+								<button
+									class="kandidat {valgt?.name === k.name ? 'valgt' : ''}"
+									onclick={() => velg(k.name, k.year)}
+								>
+									<span class="knavn">{k.name}</span>
+									<span class="aar-badge">{k.year}</span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				{:else if sok.trim()}
+					<p class="hint">Ingen treff — «{sok.trim()}» blir et nytt prosjekt.</p>
+				{/if}
+				{#if erNytt}
+					<p class="nytt">
+						Nytt prosjekt: <strong>{sok.trim()}</strong>
+						<span class="aar-badge">{app.yearText.trim() || 'år fra bilde'}</span>
+					</p>
+				{/if}
+				<Button
+					variant="solid"
+					data-variant="solid"
+					disabled={!valgt ||
+						!valgt.name.trim() ||
+						(!app.drawer.files && !app.drawer.source.trim())}
+					onclick={startFraDrawer}
+				>
+					Start import
+				</Button>
+			</div>
+		{/if}
+
+		<!-- Staging: kilder uten prosjekt — velg målet og flytt -->
+		{#if app.staging}
+			<div class="innhold">
+				<p class="hint">
+					Filene ligger i {app.staging.path.split('/').slice(-2).join('/')} — velg
+					prosjekt så flyttes de dit (og lastes opp hvis du er online).
+				</p>
+				<Input
+					bind:value={sok}
+					placeholder="Prosjektnavn — søk eller skriv nytt"
+					aria-label="Prosjektnavn for staging"
+					autocomplete="off"
+				/>
+				{#if kandidater.length > 0}
+					<ul class="kandidater">
+						{#each kandidater as k (k.year + k.name)}
+							<li>
+								<button
+									class="kandidat {valgt?.name === k.name ? 'valgt' : ''}"
+									onclick={() => velg(k.name, k.year)}
+								>
+									<span class="knavn">{k.name}</span>
+									<span class="aar-badge">{k.year}</span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				{:else if sok.trim()}
+					<p class="hint">Ingen treff — «{sok.trim()}» blir et nytt prosjekt.</p>
+				{/if}
+				{#if erNytt}
+					<p class="nytt">
+						Nytt prosjekt: <strong>{sok.trim()}</strong>
+						<span class="aar-badge">{app.staging.year}</span>
+					</p>
+				{/if}
+				<Button
+					variant="solid"
+					data-variant="solid"
+					disabled={!valgt || !valgt.name.trim()}
+					onclick={flyttStaging}
+				>
+					Flytt til prosjekt
+				</Button>
+			</div>
+		{/if}
+
+		<!-- Kjører: statusliste -->
+		{#if app.currentFiles.length > 0}
+			<ul class="statusliste">
+				{#each app.currentFiles as f (f.name)}
+					<li>
+						<span class="filnavn">{f.name}</span>
+						{#if f.state === 'skipped'}
+							<span class="merke">finnes fra før</span>
+						{:else if f.state === 'done'}
+							<span class="merke ok">ferdig</span>
+						{:else}
+							<span class="merke">{Math.round((f.done * 100) / (f.total || 1))}%</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+
+		{#if app.phase === 'waiting' || app.phase === 'registered'}
+			<p class="hint innhold">
+				På kameraet: velg PC AUTO SAVE i WIRELESS TRANSFER-menyen og bekreft.
+			</p>
+		{/if}
+	</aside>
+{/if}
+
+<style>
+	.drawer {
+		position: fixed;
+		inset-block-end: 1rem;
+		inset-inline-end: 1rem;
+		z-index: 40;
+		width: min(24rem, calc(100vw - 2rem));
+		max-height: 75vh;
+		display: flex;
+		flex-direction: column;
+		background: var(--ui-background);
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+		box-shadow: var(--ui-shadow, 0 4px 16px rgba(0, 0, 0, 0.25));
+		overflow: hidden;
+	}
+
+	.hode {
+		position: sticky;
+		inset-block-start: 0;
+		flex: none;
+		padding: 0.5rem 0.75rem;
+		border-block-end: 1px solid var(--ui-border);
+		background: var(--ui-background);
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.hode-rad {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+
+	.hode :global(svg.ikon) {
+		width: 0.9rem;
+		height: 0.9rem;
+		flex: none;
+	}
+
+	.tittel {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.lukk {
+		border: none;
+		background: none;
+		color: var(--ui-muted-foreground);
+		cursor: pointer;
+		padding: 0.2rem;
+		border-radius: var(--ui-radius);
+	}
+
+	.lukk:hover {
+		background: var(--ui-muted);
+		color: var(--ui-foreground);
+	}
+
+	.innhold {
+		padding: 0.75rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		overflow-y: auto;
+	}
+
+	.hint {
+		margin: 0;
+		color: var(--ui-muted-foreground);
+		font-size: 0.8rem;
+	}
+
+	.kandidater {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		max-height: 12rem;
+		overflow-y: auto;
+	}
+
+	.kandidat {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.35rem 0.5rem;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		font-size: 0.85rem;
+		cursor: pointer;
+		border-radius: var(--ui-radius);
+		text-align: left;
+		transition: background 0.15s ease;
+	}
+
+	.kandidat:hover,
+	.kandidat:focus-visible {
+		background: var(--ui-muted);
+	}
+
+	.kandidat.valgt {
+		background: var(--ui-primary);
+		color: var(--ui-primary-foreground);
+	}
+
+	.knavn {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.aar-badge {
+		font-size: 0.72rem;
+		font-weight: 600;
+		color: var(--ui-muted-foreground);
+		border: 1px solid var(--ui-border);
+		border-radius: 999px;
+		padding: 0.05rem 0.45rem;
+		flex: none;
+	}
+
+	.kandidat.valgt .aar-badge {
+		color: var(--ui-primary-foreground);
+		border-color: var(--ui-primary-foreground);
+	}
+
+	.nytt {
+		margin: 0;
+		font-size: 0.85rem;
+	}
+
+	.statusliste {
+		list-style: none;
+		margin: 0;
+		padding: 0.5rem 0.75rem 0.75rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		overflow-y: auto;
+		font-size: 0.8rem;
+	}
+
+	.statusliste li {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.filnavn {
+		flex: 1;
+		font-family: var(--ui-font-mono, ui-monospace, monospace);
+		font-size: 0.78rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.merke {
+		font-size: 0.72rem;
+		color: var(--ui-muted-foreground);
+		flex: none;
+	}
+
+	.merke.ok {
+		color: var(--ui-primary);
+		font-weight: 600;
+	}
+</style>

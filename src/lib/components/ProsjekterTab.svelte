@@ -1,9 +1,15 @@
 <script lang="ts">
-	import { app, fmtSize, type ProjectInfo } from '../appstate.svelte';
+	import { ChevronDownIcon, SearchIcon, XIcon } from '@lucide/svelte';
+	import { Input } from '@ui-sdk/svelte/input';
+	import AarsGruppe from './ars-gruppe.svelte';
+	import { app, fmtSize, matcher, type ProjectInfo } from '../appstate.svelte';
 
-	// Slå sammen lokale og server-prosjekter, gruppert per år, nyeste først
+	let sok = $state('');
+
 	type Rad = { year: number; name: string; lokal: ProjectInfo | null; onServer: boolean };
-	const rader = $derived.by(() => {
+
+	// Slå sammen lokale og server-prosjekter
+	const alle = $derived.by(() => {
 		const ut = new Map<string, Rad>();
 		for (const p of app.projects) {
 			ut.set(`${p.year}|${p.name}`, {
@@ -21,6 +27,21 @@
 		}
 		return [...ut.values()].sort((a, b) => b.year - a.year || a.name.localeCompare(b.name));
 	});
+
+	const rader = $derived(alle.filter((r) => matcher(r.name, r.year, sok)));
+
+	/** År-grupper i data-rekkefølge (nyeste år først). */
+	const aarGrupper = $derived.by(() => {
+		const map = new Map<number, Rad[]>();
+		for (const rad of rader) {
+			const liste = map.get(rad.year) ?? [];
+			liste.push(rad);
+			map.set(rad.year, liste);
+		}
+		return [...map.entries()].map(([aar, prosjekter]) => ({ aar, prosjekter }));
+	});
+
+	const sokAktiv = $derived(sok.trim().length > 0);
 
 	// Badge: prosjekter og bilder som ikke er lastet opp
 	const ikkeOpplastet = $derived.by(() => {
@@ -46,45 +67,68 @@
 		</p>
 	{/if}
 
-	<ul class="tre">
-		{#each rader as rad (rad.year + rad.name)}
-			<li>
-				<button
-					class="rad"
-					onclick={() =>
-						(app.detalj = { year: rad.year, name: rad.name, onServer: rad.onServer })}
-				>
-					<span class="pname">
-						{rad.year}/{rad.name}
-						{#if rad.lokal && !rad.onServer}
-							<span class="chip" data-slot="chip">(lokal)</span>
-						{/if}
-					</span>
-					{#if rad.lokal}
-						<span class="pcount">{rad.lokal?.files ?? 0} filer · {fmtSize(rad.lokal?.bytes ?? 0)}</span>
-						{#if (rad.lokal?.files ?? 0) > 0 && (rad.lokal?.uploaded ?? 0) >= rad.lokal.files}
-							<span class="status-merke ok">opplastet</span>
-						{:else if rad.lokal && rad.lokal.uploaded > 0}
-							<span class="status-merke">{rad.lokal?.uploaded ?? 0}/{rad.lokal?.files ?? 0} opplastet</span>
-						{:else}
-							<span class="status-merke">ikke lastet opp</span>
-						{/if}
-					{:else}
-						<span class="pcount">server-prosjekt</span>
-					{/if}
-					<span class="chip" data-slot="chip" data-onserver={rad.onServer ? '' : undefined}>
-						{rad.onServer ? 'på server' : 'kun lokal'}
-					</span>
-				</button>
-			</li>
-		{/each}
-	</ul>
+	<div class="sokelinje">
+		<SearchIcon class="sok-ikon" aria-hidden="true" />
+		<Input
+			bind:value={sok}
+			placeholder="Søk i prosjekter (navn eller år)"
+			aria-label="Søk i prosjekter"
+		/>
+		{#if sok.length > 0}
+			<button class="tomm" type="button" aria-label="Tøm søk" onclick={() => (sok = '')}>
+				<XIcon aria-hidden="true" size={14} />
+			</button>
+		{/if}
+	</div>
 
 	{#if rader.length === 0}
 		<p class="tom">
-			Ingen prosjekter ennå. Importer bilder på Import-fanen, eller oppdater
-			server-treet i innstillingene.
+			{sokAktiv
+				? `Ingen prosjekter matcher «${sok}».`
+				: 'Ingen prosjekter ennå. Importer bilder på Import-fanen.'}
 		</p>
+	{:else}
+		{#each aarGrupper as gruppe (gruppe.aar)}
+			<AarsGruppe aar={gruppe.aar} antall={gruppe.prosjekter.length} tvungenApen={sokAktiv}>
+				<ul class="tre">
+					{#each gruppe.prosjekter as rad (rad.year + rad.name)}
+						<li>
+							<button
+								class="rad"
+								onclick={() =>
+									(app.detalj = { year: rad.year, name: rad.name, onServer: rad.onServer })}
+							>
+								<span class="pname">
+									{rad.name}
+									{#if rad.lokal && !rad.onServer}
+										<span class="chip" data-slot="chip">(lokal)</span>
+									{/if}
+								</span>
+								{#if rad.lokal}
+									<span class="pcount">{rad.lokal?.files ?? 0} filer · {fmtSize(rad.lokal?.bytes ?? 0)}</span>
+									{#if (rad.lokal?.files ?? 0) > 0 && rad.lokal != null && (rad.lokal?.uploaded ?? 0) >= rad.lokal.files}
+										<span class="status-merke ok">opplastet</span>
+									{:else if rad.lokal && rad.lokal.uploaded > 0}
+										<span class="status-merke">{rad.lokal?.uploaded ?? 0}/{rad.lokal?.files ?? 0} opplastet</span>
+									{:else}
+										<span class="status-merke">ikke lastet opp</span>
+									{/if}
+								{:else}
+									<span class="pcount">server-prosjekt</span>
+								{/if}
+								<span
+									class="chip"
+									data-slot="chip"
+									data-onserver={rad.onServer ? '' : undefined}
+								>
+									{rad.onServer ? 'på server' : 'kun lokal'}
+								</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</AarsGruppe>
+		{/each}
 	{/if}
 </div>
 
@@ -101,13 +145,44 @@
 		font-weight: 600;
 	}
 
+	.sokelinje {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.sokelinje :global(.sok-ikon) {
+		width: 1rem;
+		height: 1rem;
+		color: var(--ui-muted-foreground);
+		flex: none;
+	}
+
+	.sokelinje :global(input) {
+		flex: 1;
+	}
+
+	.tomm {
+		border: none;
+		background: none;
+		color: var(--ui-muted-foreground);
+		cursor: pointer;
+		padding: 0.2rem;
+		border-radius: var(--ui-radius);
+	}
+
+	.tomm:hover {
+		background: var(--ui-muted);
+		color: var(--ui-foreground);
+	}
+
 	.tre {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 0.4rem;
+		gap: 0.25rem;
 	}
 
 	.rad {
@@ -115,19 +190,21 @@
 		display: flex;
 		align-items: center;
 		gap: 0.6rem;
-		background: var(--ui-background);
-		border: 1px solid var(--ui-border);
-		border-radius: var(--ui-radius);
-		padding: 0.6rem 0.9rem;
+		padding: 0.45rem 0.5rem;
+		border: none;
+		background: none;
 		font: inherit;
+		font-size: 0.9rem;
 		color: inherit;
 		cursor: pointer;
 		text-align: left;
+		border-radius: var(--ui-radius);
+		transition: background 0.15s ease;
 	}
 
 	.rad:hover,
 	.rad:focus-visible {
-		border-color: var(--ui-primary);
+		background: var(--ui-muted);
 	}
 
 	.pname {

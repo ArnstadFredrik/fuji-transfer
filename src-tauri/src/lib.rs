@@ -72,6 +72,13 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             p.mappe = Some(mappe.to_string());
             p
         }
+        SyncEvent::Staging { path, year, files } => {
+            let mut p = payload("staging");
+            p.text = Some(path);
+            p.year = Some(year);
+            p.count = Some(files);
+            p
+        }
         SyncEvent::DownloadStarted { file, total } => {
             let mut p = payload("download-started");
             p.file = Some(file);
@@ -189,21 +196,19 @@ fn finish_job(
 fn start_sync(
     app: AppHandle,
     dir: String,
-    project: String,
+    project: Option<String>,
     year: Option<u32>,
     client_name: Option<String>,
     inject_url: Option<String>,
 ) -> Result<(), String> {
-    let project = project.trim().to_string();
-    if project.is_empty() {
-        return Err("Prosjektnavn mangler".into());
-    }
     begin_job()?;
 
     let cfg = SyncConfig {
         library_root: expand_dir(&dir),
         client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
-        project,
+        project: project
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty()),
         year,
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),
     };
@@ -211,7 +216,7 @@ fn start_sync(
     let handle = app.clone();
     std::thread::spawn(move || {
         let res = fc::run_camera_sync(&cfg, &|ev| map_event(ev, &handle));
-        finish_job(&handle, &cfg.project, res);
+        finish_job(&handle, &cfg.project.clone().unwrap_or_default(), res);
     });
     Ok(())
 }
@@ -389,6 +394,46 @@ fn oppdater_lokal_meta(
 }
 
 #[tauri::command]
+fn assign_staging(
+    app: AppHandle,
+    staging: String,
+    dir: String,
+    project: String,
+    year: Option<u32>,
+    inject_url: Option<String>,
+) -> Result<(), String> {
+    let project = project.trim().to_string();
+    if project.is_empty() {
+        return Err("Prosjektnavn mangler".into());
+    }
+    begin_job()?;
+
+    let library_root = expand_dir(&dir);
+    let staging_path = expand_dir(&staging);
+    let inject = inject_url.filter(|u| !u.trim().is_empty());
+    let y = year.unwrap_or_else(|| {
+        fc::today_date()
+            .get(0..4)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(2026)
+    });
+
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let res = fc::flytt_staging_til_prosjekt(
+            &library_root,
+            &staging_path,
+            y,
+            &project,
+            inject.as_deref(),
+            &|ev| map_event(ev, &handle),
+        );
+        finish_job(&handle, &project, res);
+    });
+    Ok(())
+}
+
+#[tauri::command]
 fn sync_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
 }
@@ -422,6 +467,7 @@ pub fn run() {
             start_sync,
             import_folder,
             import_files,
+            assign_staging,
             push_all_pending,
             refresh_tree,
             list_projects,

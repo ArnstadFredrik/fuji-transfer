@@ -59,6 +59,14 @@
 			case 'local-file-placed':
 				addLog(`${ev.file} → ${ev.year}/${ev.project ?? ''}/${ev.mappe ?? ''}/`);
 				break;
+			case 'staging':
+				app.staging = {
+					path: ev.text ?? '',
+					year: ev.year ?? new Date().getFullYear(),
+					files: ev.count ?? 0
+				};
+				addLog(`${ev.count ?? 0} filer venter på prosjektvalg (staging).`);
+				break;
 			case 'uploaded':
 				addLog(`Pushet ${ev.file} til bilde-inject.`);
 				break;

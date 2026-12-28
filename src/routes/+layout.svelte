@@ -1,6 +1,7 @@
 <script lang="ts">
 	import favicon from '#lib/assets/favicon.svg';
 	import HovedMeny from '#lib/components/nav/hoved-meny.svelte';
+	import ImportDrawer from '#lib/components/import-drawer.svelte';
 	import '@ui-sdk/core/web.css';
 	import '../app.css';
 	import type { LayoutProps } from './$types';
@@ -16,6 +17,8 @@
 <header class="topp">
 	<HovedMeny />
 </header>
+
+<ImportDrawer />
 
 <main>
 	{@render children()}

@@ -1,18 +1,15 @@
 <script lang="ts">
 	import { Channel, invoke } from '@tauri-apps/api/core';
 	import {
-		ArrowLeftIcon,
 		ChevronLeftIcon,
 		ChevronRightIcon,
 		RotateCcwIcon,
-		RotateCwIcon,
-		StarIcon
+		RotateCwIcon
 	} from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
-	import { Rating, RatingItem } from '@ui-sdk/svelte/rating';
 	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
-	import { Filterbar } from '@arnstadfredrik/bilde-ui';
+	import { BildeRating, Breadcrumbs, Filterbar } from '@arnstadfredrik/bilde-ui';
 
 	type GalleriBilde = {
 		file: string;
@@ -331,10 +328,13 @@
 
 <div class="stack">
 	<div class="topp">
-		<Button class="liten" onclick={() => (app.detalj = null)}>
-			<ArrowLeftIcon aria-hidden="true" size={14} />
-			Prosjekter
-		</Button>
+		<Breadcrumbs
+			sti={[
+				{ tekst: 'Prosjekter', onVelg: () => (app.detalj = null) },
+				{ tekst: String(app.detalj?.year ?? '') },
+				{ tekst: app.detalj?.name ?? '', aktiv: true }
+			]}
+		/>
 		<h2>{app.detalj?.year}/{app.detalj?.name}</h2>
 		{#if kanVise}
 			<Button class="liten" onclick={hentBilder} disabled={laster}>
@@ -428,16 +428,11 @@
 
 					<div class="felt">
 						<span class="felt-leder">Vurdering</span>
-						<Rating
-							aria-label="Vurdering"
-							value={current.rating < 0 ? 0 : current.rating}
-							deselectable
-							onValueChange={(value) => settMeta(current, value ?? 0, current.flag)}
-						>
-							<RatingItem>
-								<StarIcon aria-hidden="true" />
-							</RatingItem>
-						</Rating>
+						<BildeRating
+							ariaLabel="Vurdering"
+							verdi={current.rating}
+							onVelg={(verdi) => settMeta(current, verdi, current.flag)}
+						/>
 						<span class="hint snarvei-hint">Stjerner eller 0–5 på tastaturet</span>
 					</div>
 

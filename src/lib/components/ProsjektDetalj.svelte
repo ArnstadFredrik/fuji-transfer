@@ -6,70 +6,156 @@
 	import { Label } from '@ui-sdk/svelte/label';
 	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
 
-	let bilder = $state<Bilde[]>([]);
+	type GalleriBilde = {
+		file: string;
+		subfolder: string;
+		raw: boolean;
+		rating: number;
+		flag: boolean;
+		tags: string[];
+		src: string | null;
+		/** Server-prosjekt: meta går rett til serveren. Lokalt: sidecar + push. */
+		kilde: 'server' | 'lokal';
+		opplastet: boolean;
+	};
+
+	let bilder = $state<GalleriBilde[]>([]);
 	let laster = $state(false);
 	let feiltekst = $state('');
 	let visRaa = $state(false);
 
-	const kanVise = $derived(app.detalj !== null && app.detalj.onServer && erOnline());
+	const lokalKopi = $derived(
+		app.projects.find((p) => app.detalj && p.name === app.detalj.name && p.year === app.detalj.year) ??
+			null
+	);
+	let bilderKilde = $state<'server' | 'lokal'>('lokal');
+	/** Server-data har previews og db-vurdering — foretrukket kilde når tilgjengelig. */
+	const brukServer = $derived(
+		app.detalj !== null && app.detalj.onServer && erOnline() && bilderKilde === 'server'
+	);
 
+	const kanVise = $derived(app.detalj !== null && (lokalKopi !== null || (app.detalj.onServer && erOnline())));
+
+	function lokalSti(b: { subfolder: string; file: string }): string | null {
+		if (!app.detalj || !app.dir) return null;
+		return `${app.dir}/${app.detalj.year}/${app.detalj.name}/${b.subfolder}/${b.file}`;
+	}
+
+	function previewUrl(b: { subfolder: string; file: string }): string | null {
+		if (!app.detalj) return null;
+		if (bilderKilde === 'server') {
+			return b['preview' as keyof typeof b]
+				? prosjektUrl(app.detalj.year, app.detalj.name, `preview/${(b as Bilde).preview}`)
+				: null;
+		}
+		const sti = lokalSti(b);
+		return sti ? `preview://localhost/?sti=${encodeURIComponent(sti)}` : null;
+	}
+
+	/** Server-strømmen (NDJSON) eller det lokale biblioteket. */
 	async function hentBilder() {
-		if (!app.detalj || !kanVise) return;
+		if (!app.detalj) return;
 		laster = true;
 		feiltekst = '';
+		bilder = [];
 		try {
-			const res = await fetch(prosjektUrl(app.detalj.year, app.detalj.name, 'bilder'));
-			if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-			const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-			const ut: Bilde[] = [];
-			let ferdig = false;
-			while (!ferdig) {
-				const { value, done } = await reader.read();
-				if (done) break;
-				for (const linje of value.split('\n')) {
-					if (!linje.trim()) continue;
-					const obj = JSON.parse(linje);
-					if (obj.ferdig) {
-						ferdig = true;
-						break;
-					}
-					ut.push(obj as Bilde);
-				}
+			if (app.detalj.onServer && erOnline()) {
+				bilderKilde = 'server';
+				bilder = await hentServerBilder();
+			} else {
+				bilderKilde = 'lokal';
+				bilder = await hentLokaleBilder();
 			}
-			bilder = ut;
 		} catch (e) {
-			feiltekst = String(e);
+			// Serveren kan være utilgjengelig — fall tilbake til lokalt bibliotek
+			if (bilderKilde === 'server' && lokalKopi) {
+				addLog(`Serveren svarer ikke (${e}) — viser lokale filer.`);
+				bilderKilde = 'lokal';
+				bilder = await hentLokaleBilder();
+			} else {
+				feiltekst = String(e);
+			}
 		} finally {
 			laster = false;
 		}
 	}
 
-	function previewSrc(b: Bilde): string | null {
-		if (!app.detalj || !b.preview) return null;
-		return prosjektUrl(app.detalj.year, app.detalj.name, `preview/${b.preview}`);
+	async function hentServerBilder(): Promise<GalleriBilde[]> {
+		if (!app.detalj) return [];
+		const res = await fetch(prosjektUrl(app.detalj.year, app.detalj.name, 'bilder'));
+		if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+		const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+		const ut: GalleriBilde[] = [];
+		let ferdig = false;
+		while (!ferdig) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			for (const linje of value.split('\n')) {
+				if (!linje.trim()) continue;
+				const obj = JSON.parse(linje);
+				if (obj.ferdig) {
+					ferdig = true;
+					break;
+				}
+				const b = obj as Bilde;
+				ut.push({
+					file: b.file,
+					subfolder: b.subfolder,
+					raw: b.raw,
+					rating: b.rating,
+					flag: b.flag,
+					tags: b.tags,
+					src: b.preview
+						? prosjektUrl(app.detalj.year, app.detalj.name, `preview/${b.preview}`)
+						: null,
+					kilde: 'server',
+					opplastet: true
+				});
+			}
+		}
+		return ut;
 	}
 
-	async function settMeta(b: Bilde, rating: number, flag: boolean) {
+	async function hentLokaleBilder(): Promise<GalleriBilde[]> {
+		if (!app.detalj) return [];
+		const lokale = await invoke<{
+			file: string;
+			subfolder: string;
+			raw: boolean;
+			rating: number;
+			flag: boolean;
+			tags: string[];
+			uploaded: boolean;
+		}[]>('list_local_bilder', {
+			dir: app.dir,
+			year: app.detalj.year,
+			project: app.detalj.name
+		});
+		return lokale.map((l) => {
+			const sti = lokalSti(l);
+			return {
+				file: l.file,
+				subfolder: l.subfolder,
+				raw: l.raw,
+				rating: l.rating,
+				flag: l.flag,
+				tags: l.tags,
+				src: sti ? `preview://localhost/?sti=${encodeURIComponent(sti)}` : null,
+				kilde: 'lokal',
+				opplastet: l.uploaded
+			} satisfies GalleriBilde;
+		});
+	}
+
+	async function settMeta(b: GalleriBilde, rating: number, flag: boolean) {
 		if (!app.detalj) return;
 		const gammel = b.rating;
 		const gammelFlag = b.flag;
 		b.rating = rating;
 		b.flag = flag;
-		const url = prosjektUrl(app.detalj.year, app.detalj.name, 'meta');
+		const tags = b.tags;
 		try {
-			const res = await fetch(url, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({
-					file: b.file,
-					subfolder: b.subfolder,
-					rating,
-					tags: b.tags,
-					flag
-				})
-			});
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			// Samme endring i det lokale prosjektet (XMP-sidecar) — best effort
+			// 1. Lokal sidecar — alltid (biblioteket er kilden når serveren er borte)
 			try {
 				await invoke('oppdater_lokal_meta', {
 					dir: app.dir,
@@ -78,11 +164,40 @@
 					subfolder: b.subfolder,
 					file: b.file,
 					rating,
-					tags: b.tags,
+					tags,
 					flag
 				});
 			} catch {
-				// Lokalt bibliotek kan mangle filen (server-prosjekt) — serveren vinner
+				// Filen kan ligge kun på serveren — serveren vinner
+			}
+
+			// 2. Serveren: lokale filer pushes først hvis de mangler der, så meta
+			if (erOnline()) {
+				if (b.kilde === 'lokal' && !b.opplastet) {
+					await invoke('push_fil', {
+						dir: app.dir,
+						year: app.detalj.year,
+						project: app.detalj.name,
+						subfolder: b.subfolder,
+						file: b.file,
+						injectUrl: app.injectUrl
+					});
+					b.opplastet = true;
+				}
+				if (b.kilde === 'server' || b.opplastet) {
+					const res = await fetch(prosjektUrl(app.detalj.year, app.detalj.name, 'meta'), {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify({
+							file: b.file,
+							subfolder: b.subfolder,
+							rating,
+							tags,
+							flag
+						})
+					});
+					if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				}
 			}
 		} catch (e) {
 			b.rating = gammel;
@@ -92,7 +207,7 @@
 	}
 
 	$effect(() => {
-		if (app.detalj && kanVise) {
+		if (app.detalj) {
 			hentBilder();
 		}
 	});
@@ -113,43 +228,37 @@
 	</div>
 
 	{#if !kanVise}
-		<p class="tom">
-			{#if !erOnline()}
-				Ingen bilde-inject-server konfigurert — vurdering og previews krever
-				serveren (previews genereres der).
-			{:else if app.detalj && !app.detalj.onServer}
-				Dette prosjektet er kun lokalt og er ikke lastet opp til serveren
-				ennå. Previews lages på serveren under import — push prosjektet for å
-				få galleri og vurdering her.
-			{/if}
-		</p>
+		<p class="tom">Prosjektet finnes verken lokalt eller på serveren.</p>
 	{:else if feiltekst}
 		<p class="feil">Kunne ikke hente bilder: {feiltekst}</p>
 	{:else if bilder.length === 0 && !laster}
-		<p class="tom">Ingen bilder indeksert på serveren ennå.</p>
+		<p class="tom">Ingen bilder ennå.</p>
 	{:else}
 		<div class="row verktoy">
 			<Checkbox id="vis-raa" bind:checked={visRaa} />
 			<Label for="vis-raa">Vis råfiler (RAF)</Label>
-			<span class="hint">Stjerner = vurdering · ⛔ = avvis · 🚩 = plukket</span>
+			<span class="hint">
+				Stjerner = vurdering · ⛔ = avvis · 🚩 = plukket ·
+				{bilderKilde === 'lokal' ? 'lokale previews' : 'previews fra serveren'}
+			</span>
 		</div>
 		<div class="galleri">
 			{#each bilder.filter((b) => visRaa || !b.raw) as b (b.subfolder + '/' + b.file)}
 				<figure>
-					{#if previewSrc(b)}
-						<img src={previewSrc(b) ?? ''} alt={b.file} loading="lazy" />
+					{#if b.src}
+						<img src={b.src} alt={b.file} loading="lazy" />
 					{:else}
 						<div class="ingen-preview">{b.file}</div>
 					{/if}
 					<figcaption>
-							<span class="filnavn {b.raw ? 'raafil' : ''}">{b.file}</span>
-							<span class="stjerner">
-								{#each [1, 2, 3, 4, 5] as n (n)}
-									<button
-										class="stjerne {b.rating >= n ? 'lyst' : ''}"
-										onclick={() => settMeta(b, b.rating === n ? 0 : n, b.flag)}
-										aria-label={`${b.file}: ${n} stjerner`}
-									>
+						<span class="filnavn {b.raw ? 'raafil' : ''}">{b.file}</span>
+						<span class="stjerner">
+							{#each [1, 2, 3, 4, 5] as n (n)}
+								<button
+									class="stjerne {b.rating >= n ? 'lyst' : ''}"
+									onclick={() => settMeta(b, b.rating === n ? 0 : n, b.flag)}
+									aria-label={`${b.file}: ${n} stjerner`}
+								>
 									★
 								</button>
 							{/each}

@@ -52,6 +52,14 @@ fn escape_xml(v: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Snudd av escape_xml — for lesing av sidecarer.
+pub fn unescape_xml(v: &str) -> String {
+    v.replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 fn bag_xml(tags: &[String]) -> String {
     if tags.is_empty() {
         return "<rdf:Bag/>".to_string();

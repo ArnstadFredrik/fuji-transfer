@@ -12,10 +12,14 @@ use std::ptr;
 use fuji_sys as sys;
 
 pub mod ar;
+pub mod preview;
 pub mod sidecar;
 pub mod sync;
 pub use ar::{year_from_file, year_from_mtime, year_from_ptp_date, year_from_unix};
-pub use sidecar::{oppdater_sidecar, sidecar_path, BildeMeta};
+pub use preview::{
+    les_sidecar_meta, list_prosjekt_bilder, mark_uploaded_file, preview_bytes, LokalBilde,
+};
+pub use sidecar::{oppdater_sidecar, sidecar_path, unescape_xml, BildeMeta};
 pub use sync::{
     classify, flytt_staging_til_prosjekt, list_local_projects, load_state, push_all_pending,
     push_pending_project, push_single_file, refresh_server_tree, run_camera_sync, run_files_import,

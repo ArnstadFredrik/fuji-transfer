@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
@@ -8,6 +9,102 @@ use fuji_core::{self as fc, SyncConfig, SyncEvent};
 
 /// Én jobb om gangen (kamera-synk eller mappe-import)
 static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Biblioteksroten — brukes av preview-protokollen for å tillate
+/// kun filer i biblioteket. Oppdateres av list- og sync-kommandoene.
+static BIBLIOTEK_ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn husk_biblioteksrot(dir: &str) {
+    let rot = expand_dir(dir);
+    if let Ok(mut guard) = BIBLIOTEK_ROOT.lock() {
+        *guard = Some(rot);
+    }
+}
+
+/// Preview-protokoll: `preview://localhost/?sti=<urlencoded abs-sti>`
+/// serverer preview-bytes for filer i biblioteket — RAF-er serveres som
+/// den innebygde JPEG-en (sammen med XMP-meta vises de i galleriet).
+fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    let uri = request.uri();
+    // Kun sti-spørringen: sti=<urlencoded abs-sti>
+    let query = uri.query().unwrap_or("");
+    let sti = query
+        .split('&')
+        .find_map(|par| par.strip_prefix("sti="))
+        .map(percent_decode)
+        .map(expand_dir)
+        .unwrap_or_default();
+
+    let ok_sti = |sti: &str| -> bool {
+        if sti.is_empty() {
+            return false;
+        }
+        let p = PathBuf::from(sti);
+        // Kun bilde/RAF-utvidelser, og kun inne i biblioteksroten
+        let navn = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if fc::classify(&navn) == "other" {
+            return false;
+        }
+        match BIBLIOTEK_ROOT.lock().ok().and_then(|g| g.clone()) {
+            Some(rot) => p.starts_with(&rot),
+            None => false,
+        }
+    };
+
+    if !ok_sti(&sti) {
+        return tauri::http::Response::builder()
+            .status(403)
+            .body(Vec::new())
+            .unwrap();
+    }
+    match fc::preview_bytes(std::path::Path::new(&sti)) {
+        Ok((data, mime)) => tauri::http::Response::builder()
+            .header("Content-Type", mime)
+            .header("Cache-Control", "private, max-age=3600")
+            .body(data)
+            .unwrap(),
+        Err(_) => tauri::http::Response::builder()
+            .status(404)
+            .body(Vec::new())
+            .unwrap(),
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut ut = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(b) => {
+                        ut.push(b);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        ut.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                ut.push(b' ');
+                i += 1;
+            }
+            b => {
+                ut.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&ut).to_string()
+}
 
 #[derive(Serialize, Clone)]
 struct SyncEventPayload {
@@ -436,6 +533,43 @@ fn assign_staging(
 }
 
 #[tauri::command]
+fn list_local_bilder(
+    _app: AppHandle,
+    dir: String,
+    year: u32,
+    project: String,
+) -> Result<Vec<fc::LokalBilde>, String> {
+    husk_biblioteksrot(&dir);
+    fc::list_prosjekt_bilder(&expand_dir(&dir), year, &project).map_err(|e| e.to_string())
+}
+
+/// Push én lokal fil til bilde-inject (brukes når brukeren rater/flagger
+/// en fil som ikke er lastet opp ennå — så kan meta-endepunktet ta den).
+#[tauri::command]
+fn push_fil(
+    dir: String,
+    year: u32,
+    project: String,
+    subfolder: String,
+    file: String,
+    inject_url: String,
+) -> Result<(), String> {
+    husk_biblioteksrot(&dir);
+    let bilde = expand_dir(&dir)
+        .join(year.to_string())
+        .join(&project)
+        .join(&subfolder)
+        .join(&file);
+    let size = std::fs::metadata(&bilde)
+        .map(|m| m.len())
+        .map_err(|e| e.to_string())?;
+    fc::push_single_file(&inject_url, year, &project, &bilde, &|_| {})
+        .map_err(|e| e.to_string())?;
+    fc::mark_uploaded_file(&expand_dir(&dir), year, &project, &file, size)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn sync_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
 }
@@ -476,10 +610,13 @@ pub fn run() {
             get_server_tree,
             list_mounts,
             oppdater_lokal_meta,
+            list_local_bilder,
+            push_fil,
             cancel_sync,
             sync_running,
             default_dir
         ])
+        .register_uri_scheme_protocol("preview", |_ctx, request| preview_protocol(request))
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
 }

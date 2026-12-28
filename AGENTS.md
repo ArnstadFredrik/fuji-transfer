@@ -42,9 +42,28 @@ IKKE kopier komponentene hit igjen.
    (Read). GitHub Packages svarer 404 (ikke 401) når auth mangler, så en
    404 i CI betyr som regel dette.
 
-Endring av en delt komponent: gjør det i `ui/src/lib/` i
-bilde-inject-repoet, bump versjonen der, tag en release, og bump
-avhengigheten her.
+**Endring av en delt komponent — gjør det ALLTID i ui-biblioteket,
+aldri her:**
+
+1. Rediger komponenten i `ui/src/lib/` i **bilde-inject-repoet** (klon:
+   `ArnstadFredrik/bilde-inject`). Test den der (bilde-inject-weben bruker
+   samme komponent).
+2. Bump `version` i `ui/package.json` og commit.
+3. Tag `v*` og push taggen — release-workflowen publiserer pakken til
+   GitHub Packages (sjekk at «Bygg og push image + publiser ui-pakke» er
+   grønn; tidligere feilet den stille på grunn av `"private": true`).
+4. Bump avhengigheten her (`npm run env:install
+   @arnstadfredrik/bilde-ui@^<ny-versjon>`) og kjør `npm run check`.
+
+**Ikke gjør dette**: rediger komponentkopier lokalt, lag nye lokale
+kopier, eller rediger i `node_modules/`. Har en komponent behov for
+fuji-transfer-spesifikk atferd, gi den en prop i pakken eller lag en
+liten app-lokal innpakning som bruker pakke-komponenten.
+
+App-eide komponenter (ProsjektDetalj, ImportTab, import-drawer osv.)
+bor fortsatt her — bare de delte presentasjonskomponentene bor i pakken.
+Ny delt komponent opprettes i `ui/src/lib/` og eksporteres fra
+`ui/src/lib/index.js`.
 
 ## Struktur
 

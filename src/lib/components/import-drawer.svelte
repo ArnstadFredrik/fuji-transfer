@@ -119,27 +119,25 @@
 </script>
 
 {#if app.drawer || app.staging || app.phase === 'downloading' || app.phase === 'pushing' || app.phase === 'waiting' || app.phase === 'connected' || app.phase === 'registered'}
-	<!-- Skallet (fast liggende, fast hode, minimerbar) kommer fra den
-	     felles Drawer-primitiven; appen eier alt innhold og all logikk. -->
-	<Drawer ariaLabel="Importstatus" minimerbar>
-		{#snippet tittel()}
-			<FolderInputIcon class="ikon" aria-hidden="true" />
-			{#if app.staging}
-				Velg prosjekt — {app.staging.files} filer venter
-			{:else if app.drawer?.modus === 'klar'}
-				Importer til prosjekt
-			{:else}
-				{app.statusText}
-			{/if}
-		{/snippet}
-		{#snippet verktoy()}
-			{#if !app.staging && app.phase !== 'downloading' && app.phase !== 'pushing'}
-				<button class="lukk" aria-label="Lukk" onclick={lukk}>
-					<XIcon aria-hidden="true" size={14} />
-				</button>
-			{/if}
-		{/snippet}
-		{#snippet under()}
+	<aside class="drawer" aria-label="Importstatus">
+		<div class="hode">
+			<div class="hode-rad">
+				<FolderInputIcon class="ikon" aria-hidden="true" />
+				<span class="tittel">
+					{#if app.staging}
+						Velg prosjekt — {app.staging.files} filer venter
+					{:else if app.drawer?.modus === 'klar'}
+						Importer til prosjekt
+					{:else}
+						{app.statusText}
+					{/if}
+				</span>
+				{#if !app.staging && app.phase !== 'downloading' && app.phase !== 'pushing'}
+					<button class="lukk" aria-label="Lukk" onclick={lukk}>
+						<XIcon aria-hidden="true" size={14} />
+					</button>
+				{/if}
+			</div>
 			{#if fremdrift !== null}
 				<Progress value={fremdrift} max={100} aria-label="Fremdrift">
 					<ProgressTrack>
@@ -147,7 +145,7 @@
 					</ProgressTrack>
 				</Progress>
 			{/if}
-		{/snippet}
+		</div>
 
 		<!-- Klar-modus: kilde + prosjektvalg (fuzzy) + start -->
 		{#if app.drawer?.modus === 'klar'}
@@ -278,14 +276,57 @@
 				På kameraet: velg PC AUTO SAVE i WIRELESS TRANSFER-menyen og bekreft.
 			</p>
 		{/if}
-	</Drawer>
+	</aside>
 {/if}
 
 <style>
-	:global(svg.ikon) {
+	.drawer {
+		position: fixed;
+		inset-block-end: 1rem;
+		inset-inline-end: 1rem;
+		z-index: 40;
+		width: min(24rem, calc(100vw - 2rem));
+		max-height: 75vh;
+		display: flex;
+		flex-direction: column;
+		background: var(--ui-background);
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+		box-shadow: var(--ui-shadow, 0 4px 16px rgba(0, 0, 0, 0.25));
+		overflow: hidden;
+	}
+
+	.hode {
+		position: sticky;
+		inset-block-start: 0;
+		flex: none;
+		padding: 0.5rem 0.75rem;
+		border-block-end: 1px solid var(--ui-border);
+		background: var(--ui-background);
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.hode-rad {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+
+	.hode :global(svg.ikon) {
 		width: 0.9rem;
 		height: 0.9rem;
 		flex: none;
+	}
+
+	.tittel {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.lukk {

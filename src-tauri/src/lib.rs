@@ -250,6 +250,42 @@ fn import_folder(
 }
 
 #[tauri::command]
+fn import_files(
+    app: AppHandle,
+    files: Vec<String>,
+    dir: String,
+    project: String,
+    year: Option<u32>,
+    client_name: Option<String>,
+    inject_url: Option<String>,
+) -> Result<(), String> {
+    let project = project.trim().to_string();
+    if project.is_empty() {
+        return Err("Prosjektnavn mangler".into());
+    }
+    if files.is_empty() {
+        return Err("Ingen filer valgt".into());
+    }
+    begin_job()?;
+
+    let cfg = SyncConfig {
+        library_root: expand_dir(&dir),
+        client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
+        project,
+        year,
+        inject_url: inject_url.filter(|u| !u.trim().is_empty()),
+    };
+    let paths: Vec<PathBuf> = files.iter().map(|f| expand_dir(f)).collect();
+
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let res = fc::run_files_import(&cfg, &paths, &|ev| map_event(ev, &handle));
+        finish_job(&handle, &cfg.project, res);
+    });
+    Ok(())
+}
+
+#[tauri::command]
 fn push_all_pending(app: AppHandle, dir: String, inject_url: String) -> Result<(), String> {
     begin_job()?;
     let library_root = expand_dir(&dir);
@@ -293,6 +329,65 @@ fn get_server_tree(dir: String) -> Result<Option<fc::ServerTree>, String> {
     Ok(state.server_tree)
 }
 
+/// Monterte volumer som kan være minnekort / kamera (/Volumes på macOS,
+/// /media og /mnt som fallback). Kandidater til import-forslag.
+#[tauri::command]
+fn list_mounts() -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let roots = ["/Volumes", "/media", "/mnt"];
+    for root in roots {
+        let rd = match std::fs::read_dir(root) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            // Utfyllingsvolumer som alltid finnes på macOS kan aldri være
+            // importkilder; "Macintosh HD" og dataskiver skal ikke foreslås.
+            if root == "/Volumes" && (name == "Macintosh HD" || name.contains("Recovery")) {
+                continue;
+            }
+            out.push(path.to_string_lossy().to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Skriv vurdering/tagg til sidecaren i det lokale prosjektet
+/// (samme XMP-format som bilde-inject).
+#[tauri::command]
+fn oppdater_lokal_meta(
+    dir: String,
+    year: u32,
+    project: String,
+    subfolder: String,
+    file: String,
+    rating: i32,
+    tags: Vec<String>,
+    flag: bool,
+) -> Result<(), String> {
+    let bilde = expand_dir(&dir)
+        .join(year.to_string())
+        .join(&project)
+        .join(&subfolder)
+        .join(&file);
+    // Ivakt: bare filer i det lokale biblioteket
+    let canonical = bilde.canonicalize().map_err(|e| e.to_string())?;
+    let root = expand_dir(&dir).canonicalize().map_err(|e| e.to_string())?;
+    if !canonical.starts_with(&root) {
+        return Err("Filen er utenfor biblioteksroten".into());
+    }
+    fc::oppdater_sidecar(&canonical, &fc::BildeMeta { rating, flag, tags })
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn sync_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
@@ -326,10 +421,13 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             start_sync,
             import_folder,
+            import_files,
             push_all_pending,
             refresh_tree,
             list_projects,
             get_server_tree,
+            list_mounts,
+            oppdater_lokal_meta,
             cancel_sync,
             sync_running,
             default_dir

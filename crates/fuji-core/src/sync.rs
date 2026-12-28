@@ -669,10 +669,6 @@ pub fn run_folder_import(
     source_dir: &Path,
     on_event: &dyn Fn(SyncEvent),
 ) -> Result<(usize, usize, usize, usize), Error> {
-    crate::reset_cancel();
-    let project = sanitize_project(&cfg.project);
-    std::fs::create_dir_all(&cfg.library_root)?;
-
     // Samle media-filer rekursivt
     let mut media: Vec<PathBuf> = Vec::new();
     let mut stack = vec![source_dir.to_path_buf()];
@@ -691,8 +687,44 @@ pub fn run_folder_import(
         }
     }
     media.sort();
+    let source_label = source_dir.to_string_lossy().to_string();
+    ingest_paths(cfg, media, &source_label, on_event)
+}
+
+/// Importer en eksplisitt liste av filer (drag & drop fra appen).
+pub fn run_files_import(
+    cfg: &SyncConfig,
+    files: &[PathBuf],
+    on_event: &dyn Fn(SyncEvent),
+) -> Result<(usize, usize, usize, usize), Error> {
+    let mut media: Vec<PathBuf> = files
+        .iter()
+        .filter(|p| {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            classify(&name) != "other"
+        })
+        .cloned()
+        .collect();
+    media.sort();
+    ingest_paths(cfg, media, "valgte filer", on_event)
+}
+
+/// Felles ingest-pipeline: år → plassering → fortløpende push.
+fn ingest_paths(
+    cfg: &SyncConfig,
+    media: Vec<PathBuf>,
+    source_label: &str,
+    on_event: &dyn Fn(SyncEvent),
+) -> Result<(usize, usize, usize, usize), Error> {
+    crate::reset_cancel();
+    let project = sanitize_project(&cfg.project);
+    std::fs::create_dir_all(&cfg.library_root)?;
+
     on_event(SyncEvent::ImportStarted {
-        source: source_dir.to_string_lossy().to_string(),
+        source: source_label.to_string(),
         files: media.len(),
     });
     if media.is_empty() {

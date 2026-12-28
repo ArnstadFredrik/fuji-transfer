@@ -1003,9 +1003,8 @@ fn ingest_paths(
             });
         }
 
-        if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
-            let _ = (url, p); // push skjer ÉN gang etter kopier-løkken (under)
-        }
+        // NB: push skjer ÉN gang etter kopier-løkken (under) — per-fil-push
+        // her gjorde lokal import treg (hash-sjekk over nett per fil).
     }
 
     // Push ÉN gang etter at alt er kopiert — per-fil-push her inne i løkken

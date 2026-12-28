@@ -4,6 +4,8 @@ dist/
 build/
 .svelte-kit/
 
+.env
+
 # Rust
 target/
 src-tauri/target/

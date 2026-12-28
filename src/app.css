@@ -1,0 +1,100 @@
+:root {
+	color-scheme: light dark;
+	/* ui-sdk-tema: samme identitet som bilde-inject — avrundede hjørner og
+	   systemfont på tvers av knapper, inputs, menyer og kort. */
+	--ui-radius: 0.5rem;
+	--ui-font-sans:
+		system-ui,
+		-apple-system,
+		'Segoe UI',
+		Roboto,
+		sans-serif;
+}
+
+body {
+	margin: 0;
+	font-family: var(--ui-font-sans, system-ui, sans-serif);
+	line-height: 1.5;
+	/* Ingenting skal kunne presse siden bredere enn viewporten. */
+	overflow-x: clip;
+}
+
+main {
+	max-width: 46rem;
+	margin-inline: auto;
+	padding: 1.5rem 1rem 4rem;
+}
+
+h1 {
+	font-size: 1.6rem;
+}
+
+.stack {
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+}
+
+.row {
+	display: flex;
+	gap: 0.75rem;
+	align-items: center;
+	flex-wrap: wrap;
+}
+
+/* Dropsonen er import-fanens hovedhandling — samme data-slot-navn som
+   bilde-inject, så stilene er en-til-en. Tauri leverer droppet via
+   webview-drag-drop (getPath krever det), ikke HTML5-events: [data-drag-over]
+   settes fra ImportTab. */
+[data-slot='file-input-dropzone'] {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	align-items: center;
+	padding: 1.5rem 1rem;
+	border: 1px dashed currentcolor;
+	border-radius: var(--ui-radius);
+	text-align: center;
+	width: 100%;
+}
+
+[data-slot='file-input-dropzone'][data-drag-over] {
+	border-style: solid;
+	color: var(--ui-primary);
+}
+
+[data-slot='file-input-dropzone'] [data-slot='hint'] {
+	opacity: 0.7;
+	font-size: 0.9rem;
+}
+
+[data-slot='file-input-list'] {
+	list-style: none;
+	padding: 0;
+	margin: 0.5rem 0 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	max-height: 15rem;
+	overflow-y: auto;
+}
+
+[data-slot='file-input-item'] {
+	display: flex;
+	gap: 0.5rem;
+	align-items: center;
+	padding: 0.35rem 0.5rem;
+	border-radius: 0.375rem;
+}
+
+[data-slot='file-input-item']:hover {
+	background: var(--ui-muted);
+}
+
+/* Touch-enheter: tastatursnarveier er irrelevant her også. */
+@media (hover: none) and (pointer: coarse) {
+	.snarvei,
+	.snarvei-hint {
+		display: none;
+	}
+}

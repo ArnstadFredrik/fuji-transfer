@@ -28,6 +28,51 @@ cargo run -p fujicli -- list 127.0.0.1
 cargo run -p fujicli -- fetch-all 127.0.0.1 <utdir>
 ```
 
+## ui-sdk
+
+Ui-komponenter bygges med **ui-sdk** (samme metodikk som bilde-inject). Før du
+bruker ui-sdk: følg ui-sdk-skillen hvis den er installert, og les
+`node_modules/@ui-sdk/svelte/docs/llms.txt`. For å bygge en ny komponent: søk i
+`node_modules/@ui-sdk/svelte/docs/core.md` etter heading, og les `rendering.md`
+som ligger ved siden av.
+
+Installert: `@ui-sdk/svelte` + `@ui-sdk/core` + `@lucide/svelte`. Stilen
+importeres én gang i `src/routes/+layout.svelte` (`import '@ui-sdk/core/web.css'`,
+sammen med `../app.css`). Prosjektet bruker ikke Tailwind — ikke legg på
+`@layer`-triks.
+
+**Alt som bygges skal bygges som komponenter** etter shadcn/ui-sdk-mønsteret
+(`src/lib/components/`, rotdel + deler, `data-slot` på elementer, stiler fra
+state-attributter). Knapper: ui-sdk `Button` med `data-variant="solid"` /
+`"destructive"` (web.css stiler attributtet — Button har selv ingen variant-prop).
+
+## Layout og stil
+
+- Fundamentet er ui-sdk `web.css` + `src/app.css`: semantiske fargevariabler
+  (`--ui-background`, `--ui-border`, `--ui-primary`, `--ui-destructive`,
+  `--ui-muted`, …) og `light-dark()` for lys/mørk — **aldri rå hex-farger
+  eller egne media queries for tema**. `--ui-radius: 0.5rem` og systemfonten
+  i `:root` er hele app-identiteten (kopiert fra bilde-inject).
+- Side-rammeverket i `+layout.svelte`: sticky header med `hoved-meny`
+  (NavigationMenu), og **`main` er 46rem bred, sentrert**; `body { overflow-x:
+  clip }` holder viewporten i ro.
+- Mellomrom: bruk `.stack` (kolonne, 1rem gap) og `.row` (flex-wrap, 0.75rem
+  gap) fra `app.css` før ny layout-CSS skrives.
+- Stiler bor scoped i komponenten; ui-sdk-deler styres via
+  `[data-slot='…']`-selektorer. Klasser satt PÅ ui-sdk-komponenter (Button,
+  DialogContent …) treffer ikke scoped CSS — bruk `:global(button.klasse)`.
+  `class:`-direktivet virker ikke på komponenter — bruk betinget klassestreng.
+- Galleri-grid i prosjektvisningen: `repeat(auto-fill, minmax(min(13rem,
+  100%), 1fr))` med hardt 2-kolonne-fallback (som bilde-inject).
+- Dropsonen deler data-slot-navnene med bilde-inject
+  (`file-input-dropzone`, `file-input-list`, `file-input-item`) og styles
+  fra `app.css` — men drag-drop drives av **Tauri webview-events**
+  (`getCurrentWebview().onDragDropEvent`), ikke HTML5-events: Tauri må ha
+  drag-drop aktivert for å levere absolutte stier, så dropsonens
+  `[data-drag-over]` settes fra ImportTab i stedet for native drop-events.
+- Mobile/muskelminne: mobilen er førsteklasses mål også her (Tauri-vinduet
+  kan gjøres smalt); test med CDP-device-emulering før UI-commit.
+
 ## Kvalitetsport
 
 - `cargo build -p fujicli` må være grønn (bygges i containeren).

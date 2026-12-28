@@ -1,5 +1,9 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
+	import { ArrowLeftIcon } from '@lucide/svelte';
+	import { Button } from '@ui-sdk/svelte/button';
+	import { Checkbox } from '@ui-sdk/svelte/checkbox';
+	import { Label } from '@ui-sdk/svelte/label';
 	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
 
 	let bilder = $state<Bilde[]>([]);
@@ -94,14 +98,17 @@
 	});
 </script>
 
-<main>
+<div class="stack">
 	<div class="topp">
-		<button class="small" onclick={() => (app.detalj = null)}>← Prosjekter</button>
+		<Button class="liten" onclick={() => (app.detalj = null)}>
+			<ArrowLeftIcon aria-hidden="true" size={14} />
+			Prosjekter
+		</Button>
 		<h2>{app.detalj?.year}/{app.detalj?.name}</h2>
 		{#if kanVise}
-			<button class="small" onclick={hentBilder} disabled={laster}>
+			<Button class="liten" onclick={hentBilder} disabled={laster}>
 				{laster ? 'Laster …' : `Oppdater (${bilder.length})`}
-			</button>
+			</Button>
 		{/if}
 	</div>
 
@@ -117,52 +124,46 @@
 			{/if}
 		</p>
 	{:else if feiltekst}
-		<p class="error">Kunne ikke hente bilder: {feiltekst}</p>
+		<p class="feil">Kunne ikke hente bilder: {feiltekst}</p>
 	{:else if bilder.length === 0 && !laster}
 		<p class="tom">Ingen bilder indeksert på serveren ennå.</p>
 	{:else}
-		<div class="verktoy">
-			<label class="raa">
-				<input type="checkbox" bind:checked={visRaa} />
-				Vis råfiler (RAF)
-			</label>
+		<div class="row verktoy">
+			<Checkbox id="vis-raa" bind:checked={visRaa} />
+			<Label for="vis-raa">Vis råfiler (RAF)</Label>
 			<span class="hint">Stjerner = vurdering · ⛔ = avvis · 🚩 = plukket</span>
 		</div>
 		<div class="galleri">
 			{#each bilder.filter((b) => visRaa || !b.raw) as b (b.subfolder + '/' + b.file)}
-				{@const src = previewSrc(b)}
 				<figure>
-					{#if src}
-						<img src={src} alt={b.file} loading="lazy" />
+					{#if previewSrc(b)}
+						<img src={previewSrc(b) ?? ''} alt={b.file} loading="lazy" />
 					{:else}
 						<div class="ingen-preview">{b.file}</div>
 					{/if}
 					<figcaption>
-						<span class="filnavn" class:raafil={b.raw}>{b.file}</span>
-						<span class="stjerner">
-							{#each [1, 2, 3, 4, 5] as n (n)}
-								<button
-									class="stjerne"
-									class:lyst={b.rating >= n}
-									onclick={() => settMeta(b, b.rating === n ? 0 : n, b.flag)}
-									title={`${n} stjerner`}
-								>
+							<span class="filnavn {b.raw ? 'raafil' : ''}">{b.file}</span>
+							<span class="stjerner">
+								{#each [1, 2, 3, 4, 5] as n (n)}
+									<button
+										class="stjerne {b.rating >= n ? 'lyst' : ''}"
+										onclick={() => settMeta(b, b.rating === n ? 0 : n, b.flag)}
+										aria-label={`${b.file}: ${n} stjerner`}
+									>
 									★
 								</button>
 							{/each}
 							<button
-								class="mini"
-								class:aktiv={b.rating === -1}
+								class="mini {b.rating === -1 ? 'aktiv' : ''}"
 								onclick={() => settMeta(b, b.rating === -1 ? 0 : -1, b.flag)}
-								title="Avvis"
+								aria-label={`${b.file}: avvis`}
 							>
 								⛔
 							</button>
 							<button
-								class="mini"
-								class:aktiv={b.flag && b.rating !== -1}
+								class="mini {b.flag && b.rating !== -1 ? 'aktiv' : ''}"
 								onclick={() => settMeta(b, b.rating, !b.flag)}
-								title="Plukket"
+								aria-label={`${b.file}: plukket`}
 							>
 								🚩
 							</button>
@@ -172,114 +173,135 @@
 			{/each}
 		</div>
 	{/if}
-</main>
+</div>
 
 <style>
-	main {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-	}
 	.topp {
 		display: flex;
 		align-items: center;
-		gap: 12px;
+		gap: 0.75rem;
 	}
+
 	.topp h2 {
 		flex: 1;
 		margin: 0;
 		font-size: 1rem;
 	}
-	.verktoy {
-		display: flex;
-		align-items: center;
-		gap: 16px;
+
+	.verktoy span.hint {
+		margin-inline-start: auto;
 	}
-	.raa {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 0.85rem;
-	}
+
+	/* Samme galleri-grid som bilde-inject, med hardt 2-kolonne-fallback. */
 	.galleri {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-		gap: 12px;
+		grid-template-columns: repeat(2, 1fr);
+		gap: 0.75rem;
 	}
+
+	@supports (grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr))) {
+		.galleri {
+			grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr));
+		}
+	}
+
 	figure {
 		margin: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: 0.4rem;
 	}
+
 	img,
 	.ingen-preview {
 		width: 100%;
 		aspect-ratio: 3 / 2;
 		object-fit: cover;
-		border-radius: 8px;
-		background: var(--card, rgba(128, 128, 128, 0.12));
+		border-radius: var(--ui-radius);
+		background: var(--ui-muted);
 	}
+
 	.ingen-preview {
 		display: grid;
 		place-items: center;
 		font-size: 0.7rem;
-		color: var(--muted, #888);
-		padding: 8px;
+		color: var(--ui-muted-foreground);
+		padding: 0.5rem;
 		text-align: center;
 		word-break: break-all;
 	}
+
 	figcaption {
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: 0.25rem;
 	}
+
 	.filnavn {
 		font-size: 0.7rem;
-		color: var(--muted, #888);
-		font-family: ui-monospace, monospace;
+		color: var(--ui-muted-foreground);
+		font-family: var(--ui-font-mono, ui-monospace, monospace);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+
 	.filnavn.raafil {
 		opacity: 0.6;
 	}
+
 	.stjerner {
 		display: flex;
 		align-items: center;
-		gap: 2px;
+		gap: 0.1rem;
 	}
-	button {
+
+	button.stjerne,
+	button.mini {
 		border: none;
 		background: none;
 		cursor: pointer;
-		padding: 0 2px;
+		padding: 0 0.1rem;
 		font-size: 0.9rem;
+		line-height: 1;
 	}
+
 	.stjerne {
-		color: rgba(128, 128, 128, 0.4);
+		color: var(--ui-muted-foreground);
+		opacity: 0.5;
 	}
+
 	.stjerne.lyst {
-		color: #ff9f0a;
+		color: var(--ui-rating-color);
+		opacity: 1;
 	}
+
 	.mini {
 		font-size: 0.8rem;
 		opacity: 0.45;
 	}
+
 	.mini.aktiv {
 		opacity: 1;
 	}
+
+	:global(button.liten) {
+		font-size: 0.85rem;
+		padding: 0.3rem 0.8rem;
+	}
+
 	.tom,
-	.error {
-		color: var(--muted, #888);
+	.feil {
+		color: var(--ui-muted-foreground);
 		font-size: 0.9rem;
 	}
-	.error {
-		color: #ff453a;
+
+	.feil {
+		color: var(--ui-destructive);
 	}
+
 	.hint {
-		color: var(--muted, #888);
+		color: var(--ui-muted-foreground);
 		font-size: 0.8rem;
 	}
 </style>

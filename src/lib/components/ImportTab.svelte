@@ -1,14 +1,17 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { getCurrentWebview } from '@tauri-apps/api/webview';
+	import { FolderInputIcon } from '@lucide/svelte';
+	import { Button } from '@ui-sdk/svelte/button';
+	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
+	import { Field, FieldLabel } from '@ui-sdk/svelte/field';
+	import { Input } from '@ui-sdk/svelte/input';
 	import {
-		app,
-		addLog,
-		erIGang,
-		erOnline,
-		fmtSize,
-		type SyncEvent
-	} from '../appstate.svelte';
+		Progress,
+		ProgressIndicator,
+		ProgressTrack
+	} from '@ui-sdk/svelte/progress';
+	import { app, addLog, erIGang, erOnline } from '../appstate.svelte';
 
 	// Monterte volum som er kjent fra før (ikke foreslå igjen)
 	let kjente = $state<string[]>([]);
@@ -105,6 +108,15 @@
 		addLog('Avbryter …');
 	}
 
+	/** Samlet fremdrift for filene som lastes nå. */
+	const fremdrift = $derived.by(() => {
+		const aktive = app.currentFiles.filter((f) => f.state === 'downloading');
+		if (aktive.length === 0) return null;
+		const done = aktive.reduce((a, f) => a + Math.min(f.done, f.total), 0);
+		const total = aktive.reduce((a, f) => a + f.total, 0);
+		return total > 0 ? Math.round((done / total) * 100) : 0;
+	});
+
 	// Tauri drag & drop — filer/mapper droppet på import-fanen
 	$effect(() => {
 		const unlisten = getCurrentWebview().onDragDropEvent((ev) => {
@@ -136,36 +148,36 @@
 	});
 </script>
 
-<main>
+<div class="stack">
 	<!-- Import-dialog: nytt prosjektnavn eller velg eksisterende -->
 	{#if dialog}
-		<div class="dialog-backdrop">
-			<div class="dialog card">
-				<h2>Importer til prosjekt</h2>
-				<p class="hint">
+		<Dialog open>
+			<DialogBackdrop />
+			<DialogContent class="dialog">
+				<DialogTitle>Importer til prosjekt</DialogTitle>
+				<p data-slot="hint">
 					Kilde: {dialog.files ? `${dialog.files.length} filer` : dialog.source}
 				</p>
-				<label>
-					<span>Prosjektnavn</span>
-					<input bind:value={dialogProject} placeholder="F.eks. Ferie 2026" />
-				</label>
+				<Field>
+					<FieldLabel>Prosjektnavn</FieldLabel>
+					<Input bind:value={dialogProject} placeholder="F.eks. Ferie 2026" autocomplete="off" />
+				</Field>
 				{#if app.serverProjects.length > 0}
-					<p class="hint">Eksisterende på serveren:</p>
+					<p data-slot="hint">Eksisterende på serveren:</p>
 					<div class="eksisterende">
 						{#each app.serverProjects.slice(0, 12) as sp (sp.year + sp.name)}
-							<button
-								class="small"
-								class:valgt={dialogProject === sp.name}
+							<Button
+								class="eksisterende-lenke {dialogProject === sp.name ? 'valgt' : ''}"
 								onclick={() => (dialogProject = sp.name)}
 							>
 								{sp.year}/{sp.name}
-							</button>
+							</Button>
 						{/each}
 					</div>
 				{/if}
-				<div class="controls">
-					<button
-						class="primary"
+				<div class="row">
+					<Button
+						data-variant="solid"
 						disabled={!dialogProject.trim() || erIGang()}
 						onclick={() => {
 							if (!dialog) return;
@@ -174,92 +186,95 @@
 						}}
 					>
 						Importer
-					</button>
-					<button class="secondary" onclick={() => (dialog = null)}>Avbryt</button>
+					</Button>
+					<Button onclick={() => (dialog = null)}>Avbryt</Button>
 				</div>
-			</div>
-		</div>
+			</DialogContent>
+		</Dialog>
 	{/if}
 
 	<!-- Nytt montert volum-forslag -->
 	{#if !erIGang() && app.nyeMonterte.length > 0 && !dialog}
-		<section class="card suggest">
+		<section class="kort" data-variant="forslag">
 			{#each app.nyeMonterte as m (m)}
-				<div class="suggest-row">
-					<span>📦 Montert: <strong>{m}</strong></span>
-					<button class="small" onclick={() => aapneDialog(m, null)}>Importer …</button>
-					<button
-						class="small"
+				<div class="forslags-rad">
+					<span><strong>{m}</strong> er montert</span>
+					<Button class="liten" onclick={() => aapneDialog(m, null)}>Importer …</Button>
+					<Button
+						class="liten"
 						onclick={() => {
 							app.nyeMonterte = app.nyeMonterte.filter((x) => x !== m);
 						}}
 					>
 						Hopp over
-					</button>
+					</Button>
 				</div>
 			{/each}
 		</section>
 	{/if}
 
 	<!-- Dropzone -->
-	<section
-		class="card dropzone"
-		class:dragover={dragOver}
-		role="button"
-		tabindex="0"
+	<Button
+		class="dropzone"
+		data-slot="file-input-dropzone"
+		data-drag-over={dragOver ? '' : undefined}
+		disabled={erIGang()}
 		onclick={() => aapneDialog(app.dir, null)}
-		onkeydown={(e) => e.key === 'Enter' && aapneDialog(app.dir, null)}
 	>
+		<FolderInputIcon class="ikon" aria-hidden="true" />
 		{#if erIGang()}
 			<p>En jobb kjører …</p>
 		{:else}
 			<p><strong>Dropp bilder her</strong> — eller klikk for å velge kilde</p>
-			<p class="hint">Minnekort, USB-kamera eller mapper fra Mac-en</p>
+			<p data-slot="hint">Minnekort, USB-kamera eller mapper fra Mac-en</p>
 		{/if}
-	</section>
+	</Button>
 
 	<!-- Kamera -->
-	<section class="card">
-		<div class="status-row">
-			<span class="dot" class:live={erIGang()} class:error={app.phase === 'failed'}></span>
-			<span class="status">{app.statusText}</span>
-		</div>
-		<div class="controls">
+	<section class="kort">
+		<p class="status {app.phase === 'failed' ? 'feil' : ''}">{app.statusText}</p>
+		<div class="row">
 			{#if !erIGang()}
-				<button class="primary" onclick={startCamera} disabled={!app.dir}>
+				<Button data-variant="solid" onclick={startCamera} disabled={!app.dir}>
 					Synkroniser fra kamera
-				</button>
+				</Button>
 			{:else}
-				<button class="danger" onclick={cancel}>Avbryt</button>
+				<Button data-variant="destructive" onclick={cancel}>Avbryt</Button>
 			{/if}
-			<span class="hint">{app.cameraName || 'Fujifilm X-T1'} · PC AutoSave</span>
+			<span data-slot="hint">{app.cameraName || 'Fujifilm X-T1'} · PC AutoSave</span>
 			{#if !erOnline()}
-				<span class="hint">offline — lagres bare lokalt</span>
+				<span data-slot="hint">offline — lagres bare lokalt</span>
 			{:else}
-				<span class="hint onlinetag">online</span>
+				<span data-slot="hint" class="online">online</span>
 			{/if}
 		</div>
+		{#if fremdrift !== null}
+			<Progress value={fremdrift} max={100} aria-label="Nedlastingsfremdrift">
+				<ProgressTrack>
+					<ProgressIndicator />
+				</ProgressTrack>
+			</Progress>
+		{/if}
 		{#if app.errorText}
-			<p class="error">{app.errorText}</p>
+			<p class="feiltekst">{app.errorText}</p>
 		{/if}
 	</section>
 
 	<!-- Filer i gang -->
 	{#if app.currentFiles.length > 0}
-		<section class="card">
+		<section class="kort">
 			<h2>Filer</h2>
-			<ul class="files">
+			<ul data-slot="file-input-list">
 				{#each app.currentFiles as f (f.name)}
-					<li>
-						<span class="fname">{f.name}</span>
+					<li data-slot="file-input-item">
+						<span class="filnavn">{f.name}</span>
 						{#if f.state === 'skipped'}
-							<span class="tag">finnes fra før</span>
+							<span class="status-merke">finnes fra før</span>
 						{:else if f.state === 'done'}
-							<span class="tag done">ferdig</span>
+							<span class="status-merke ok">ferdig</span>
 						{:else}
-							<span class="tag">{Math.round((f.done * 100) / (f.total || 1))}%</span>
+							<span class="status-merke">{Math.round((f.done * 100) / (f.total || 1))}%</span>
 						{/if}
-						<span class="fsize">{fmtSize(f.total)}</span>
 					</li>
 				{/each}
 			</ul>
@@ -268,207 +283,137 @@
 
 	<!-- Logg -->
 	{#if app.log.length > 0}
-		<section class="card">
+		<section class="kort">
 			<h2>Logg</h2>
-			<ul class="log">
+			<ul class="logg">
 				{#each app.log as l}
-					<li><span class="time">{l.time}</span> {l.text}</li>
+					<li><span class="klokke">{l.time}</span> {l.text}</li>
 				{/each}
 			</ul>
 		</section>
 	{/if}
-</main>
+</div>
 
 <style>
-	main {
-		display: flex;
-		flex-direction: column;
-		gap: 16px;
-	}
-	.dropzone {
-		border: 2px dashed var(--border, rgba(128, 128, 128, 0.4));
-		border-radius: 12px;
-		text-align: center;
-		cursor: pointer;
-		padding: 32px 16px;
-		transition:
-			border-color 0.15s,
-			background 0.15s;
-	}
-	.dropzone p {
-		margin: 4px 0;
-	}
-	.dropzone.dragover {
-		border-color: #34c759;
-		background: rgba(52, 199, 89, 0.08);
-	}
-	.suggest {
-		border-color: #34c759;
-	}
-	.suggest-row {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		font-size: 0.9rem;
-	}
-	.suggest-row span {
-		flex: 1;
-	}
-	.dialog-backdrop {
-		position: fixed;
-		inset: 0;
-		background: rgba(0, 0, 0, 0.45);
-		display: grid;
-		place-items: center;
-		z-index: 50;
-	}
-	.dialog {
-		width: min(520px, 90vw);
+	:global(.dialog) {
+		width: min(34rem, 92vw);
 		max-height: 80vh;
 		overflow-y: auto;
 	}
-	.eksisterende {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-		margin-bottom: 10px;
+
+	.kort {
+		background: var(--ui-background);
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+		padding: 1rem;
 	}
-	.eksisterende .small.valgt {
-		border-color: #34c759;
-		color: #34c759;
+
+	.kort[data-variant='forslag'] {
+		border-color: var(--ui-primary);
 	}
-	.status-row {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-	}
-	.dot {
-		width: 10px;
-		height: 10px;
-		border-radius: 50%;
-		background: #999;
-		flex: none;
-	}
-	.dot.live {
-		background: #34c759;
-		animation: pulse 1.5s ease-in-out infinite;
-	}
-	.dot.error {
-		background: #ff453a;
-	}
-	@keyframes pulse {
-		50% {
-			opacity: 0.4;
-		}
-	}
-	.status {
-		flex: 1;
-		font-weight: 500;
-	}
-	.controls {
-		display: flex;
-		gap: 12px;
-		align-items: center;
-		margin-top: 12px;
-		flex-wrap: wrap;
-	}
-	button {
-		border: none;
-		border-radius: 8px;
-		padding: 10px 22px;
-		font-size: 0.95rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	button.primary {
-		background: #34c759;
-		color: #fff;
-	}
-	button.danger {
-		background: #ff453a;
-		color: #fff;
-	}
-	button.secondary {
-		background: var(--card, rgba(128, 128, 128, 0.1));
-		color: inherit;
-		border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
-		font-weight: 500;
-	}
-	button.small {
-		padding: 4px 12px;
-		font-size: 0.8rem;
-		background: var(--card, rgba(128, 128, 128, 0.1));
-		color: inherit;
-		border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
-		font-weight: 400;
-	}
-	.hint {
-		color: var(--muted, #888);
-		font-size: 0.85rem;
-	}
-	.onlinetag {
-		color: #34c759;
-		font-weight: 600;
-	}
-	.error {
-		margin: 10px 0 0;
-		color: #ff453a;
-		font-size: 0.9rem;
-	}
-	.card h2 {
-		margin: 0 0 10px;
+
+	.kort h2 {
+		margin: 0 0 0.6rem;
 		font-size: 0.8rem;
 		text-transform: uppercase;
 		letter-spacing: 0.08em;
-		color: var(--muted, #888);
+		color: var(--ui-muted-foreground);
 	}
-	.files {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-	.files li {
+
+	.forslags-rad {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 0.6rem;
+		font-size: 0.9rem;
+		flex-wrap: wrap;
+	}
+
+	.forslags-rad span {
+		flex: 1;
+		min-width: 8rem;
+		word-break: break-all;
+	}
+
+	.eksisterende {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		margin-block-end: 0.6rem;
+	}
+
+	:global(button.eksisterende-lenke.valgt) {
+		border-color: var(--ui-primary);
+		color: var(--ui-primary);
+	}
+
+	:global(button.dropzone) {
+		width: 100%;
+		color: var(--ui-foreground);
+		font-weight: 400;
+	}
+
+	:global(button.dropzone .ikon) {
+		width: 1.4rem;
+		height: 1.4rem;
+	}
+
+	:global(button.dropzone p) {
+		margin: 0.15rem 0;
+	}
+
+	.status {
+		margin: 0 0 0.6rem;
+		font-weight: 500;
+	}
+
+	.status.feil {
+		color: var(--ui-destructive);
+	}
+
+	.feiltekst {
+		margin: 0.6rem 0 0;
+		color: var(--ui-destructive);
 		font-size: 0.9rem;
 	}
-	.fname {
+
+	.status-merke {
+		font-size: 0.75rem;
+		color: var(--ui-muted-foreground);
+	}
+
+	.status-merke.ok {
+		color: var(--ui-primary);
+		font-weight: 600;
+	}
+
+	.online {
+		color: var(--ui-primary);
+		font-weight: 600;
+	}
+
+	.filnavn {
 		flex: 1;
-		font-family: ui-monospace, monospace;
+		font-family: var(--ui-font-mono, ui-monospace, monospace);
 		font-size: 0.85rem;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.tag {
-		font-size: 0.75rem;
-		color: var(--muted, #888);
-	}
-	.tag.done {
-		color: #34c759;
-	}
-	.fsize {
-		font-variant-numeric: tabular-nums;
-		color: var(--muted, #888);
-		font-size: 0.8rem;
-	}
-	.log {
+
+	.logg {
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		max-height: 220px;
+		max-height: 14rem;
 		overflow-y: auto;
 		font-size: 0.8rem;
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: 0.25rem;
 	}
-	.time {
-		color: var(--muted, #888);
+
+	.klokke {
+		color: var(--ui-muted-foreground);
 		font-variant-numeric: tabular-nums;
 	}
 </style>

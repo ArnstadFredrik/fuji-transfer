@@ -1,12 +1,6 @@
 <script lang="ts">
 	import { app, fmtSize, type ProjectInfo } from '../appstate.svelte';
 
-	function visningsnavn(p: { name: string }): string {
-		// server-prosjektene mangler lokal info — finn match
-		const lokal = app.projects.find((x) => x.name === p.name);
-		return lokal ? lokal.name : p.name;
-	}
-
 	// Slå sammen lokale og server-prosjekter, gruppert per år, nyeste først
 	type Rad = { year: number; name: string; lokal: ProjectInfo | null; onServer: boolean };
 	const rader = $derived.by(() => {
@@ -43,17 +37,17 @@
 	});
 </script>
 
-<main>
+<div class="stack">
 	{#if ikkeOpplastet.prosjekter > 0}
-		<div class="badge">
-			⬆ {ikkeOpplastet.prosjekter} prosjekt{ikkeOpplastet.prosjekter === 1 ? '' : 'er'} ·
+		<p class="badge" role="status">
+			{ikkeOpplastet.prosjekter}
+			prosjekt{ikkeOpplastet.prosjekter === 1 ? '' : 'er'} ·
 			{ikkeOpplastet.bilder} bilde{ikkeOpplastet.bilder === 1 ? '' : 'r'} ikke lastet opp
-		</div>
+		</p>
 	{/if}
 
 	<ul class="tre">
 		{#each rader as rad (rad.year + rad.name)}
-			{@const p = rad.lokal}
 			<li>
 				<button
 					class="rad"
@@ -61,34 +55,26 @@
 						(app.detalj = { year: rad.year, name: rad.name, onServer: rad.onServer })}
 				>
 					<span class="pname">
-						{rad.year}/{visningsnavn(rad)}
-						{#if p && !rad.onServer}
-							<span class="lokalmerke">(lokal)</span>
+						{rad.year}/{rad.name}
+						{#if rad.lokal && !rad.onServer}
+							<span class="chip" data-slot="chip">(lokal)</span>
 						{/if}
 					</span>
-					{#if p}
-						<span class="pcount">
-							{p.files} filer · {fmtSize(p.bytes)}
-						</span>
-						{#if p.files > 0 && p.uploaded >= p.files}
-							<span class="tag done">opplastet</span>
-						{:else if p.uploaded > 0}
-							<span class="tag">{p.uploaded}/{p.files} opplastet</span>
+					{#if rad.lokal}
+						<span class="pcount">{rad.lokal?.files ?? 0} filer · {fmtSize(rad.lokal?.bytes ?? 0)}</span>
+						{#if (rad.lokal?.files ?? 0) > 0 && (rad.lokal?.uploaded ?? 0) >= rad.lokal.files}
+							<span class="status-merke ok">opplastet</span>
+						{:else if rad.lokal && rad.lokal.uploaded > 0}
+							<span class="status-merke">{rad.lokal?.uploaded ?? 0}/{rad.lokal?.files ?? 0} opplastet</span>
 						{:else}
-							<span class="tag">ikke lastet opp</span>
+							<span class="status-merke">ikke lastet opp</span>
 						{/if}
 					{:else}
-						<span class="pcount">
-							{#if app.projects.some((x) => x.name === rad.name)}
-								på server
-							{:else}
-								server-prosjekt
-							{/if}
-						</span>
+						<span class="pcount">server-prosjekt</span>
 					{/if}
-					<span class="tag server-tag" class:onserver={rad.onServer}>
-						{rad.onServer ? 'på server' : 'kun lokal'}</span
-					>
+					<span class="chip" data-slot="chip" data-onserver={rad.onServer ? '' : undefined}>
+						{rad.onServer ? 'på server' : 'kun lokal'}
+					</span>
 				</button>
 			</li>
 		{/each}
@@ -100,84 +86,90 @@
 			server-treet i innstillingene.
 		</p>
 	{/if}
-</main>
+</div>
 
 <style>
-	main {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-	}
 	.badge {
 		align-self: flex-start;
-		background: rgba(255, 159, 10, 0.15);
-		color: #ff9f0a;
-		border: 1px solid rgba(255, 159, 10, 0.4);
+		margin: 0;
+		padding: 0.25rem 0.9rem;
+		border: 1px solid var(--ui-border);
 		border-radius: 999px;
-		padding: 4px 14px;
+		background: var(--ui-muted);
+		color: var(--ui-foreground);
 		font-size: 0.85rem;
 		font-weight: 600;
 	}
+
 	.tre {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: 0.4rem;
 	}
+
 	.rad {
 		width: 100%;
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		background: var(--card, rgba(128, 128, 128, 0.08));
-		border: 1px solid var(--border, rgba(128, 128, 128, 0.2));
-		border-radius: 10px;
-		padding: 10px 14px;
+		gap: 0.6rem;
+		background: var(--ui-background);
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+		padding: 0.6rem 0.9rem;
 		font: inherit;
 		color: inherit;
 		cursor: pointer;
 		text-align: left;
 	}
-	.rad:hover {
-		border-color: #34c759;
+
+	.rad:hover,
+	.rad:focus-visible {
+		border-color: var(--ui-primary);
 	}
+
 	.pname {
 		flex: 1.4;
 		font-weight: 500;
 	}
-	.lokalmerke {
-		color: #ff9f0a;
-		font-weight: 600;
-		font-size: 0.85em;
-		margin-left: 4px;
-	}
+
 	.pcount {
-		color: var(--muted, #888);
+		color: var(--ui-muted-foreground);
 		font-size: 0.8rem;
 		font-variant-numeric: tabular-nums;
 		flex: 1;
 	}
-	.tag {
+
+	.status-merke {
 		font-size: 0.75rem;
-		color: var(--muted, #888);
-	}
-	.tag.done {
-		color: #34c759;
-	}
-	.server-tag {
-		border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
-		border-radius: 999px;
-		padding: 1px 8px;
+		color: var(--ui-muted-foreground);
 		flex: none;
 	}
-	.server-tag.onserver {
-		color: #34c759;
-		border-color: #34c759;
+
+	.status-merke.ok {
+		color: var(--ui-primary);
+		font-weight: 600;
 	}
+
+	.chip {
+		font-size: 0.72rem;
+		color: var(--ui-muted-foreground);
+		border: 1px solid var(--ui-border);
+		border-radius: 999px;
+		padding: 0.05rem 0.5rem;
+		flex: none;
+		font-weight: 600;
+	}
+
+	.chip[data-onserver] {
+		color: var(--ui-primary);
+		border-color: var(--ui-primary);
+	}
+
 	.tom {
-		color: var(--muted, #888);
+		color: var(--ui-muted-foreground);
 		font-size: 0.9rem;
 	}
 </style>

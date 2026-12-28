@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
+	import { Button } from '@ui-sdk/svelte/button';
+	import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
+	import { Input } from '@ui-sdk/svelte/input';
 	import { app, addLog, erOnline, erIGang } from '../appstate.svelte';
 
 	let tester = $state(false);
@@ -21,25 +24,30 @@
 	}
 </script>
 
-<main>
-	<section class="card">
+<div class="stack">
+	<section class="kort">
 		<h2>bilde-inject server</h2>
-		<label>
-			<span>Server-URL</span>
-			<input
+		<Field>
+			<FieldLabel>Server-URL</FieldLabel>
+			<Input
 				bind:value={app.injectUrl}
 				placeholder="http://10.0.0.5:3000"
 				disabled={erIGang()}
+				autocomplete="off"
+				inputmode="url"
 			/>
-		</label>
-		<div class="controls">
-			<button class="small" onclick={testTilkobling} disabled={!erOnline() || tester || erIGang()}>
+			<FieldDescription>Tom = offline (alt lagres bare lokalt)</FieldDescription>
+		</Field>
+		<div class="row">
+			<Button
+				class="liten"
+				onclick={testTilkobling}
+				disabled={!erOnline() || tester || erIGang()}
+			>
 				{tester ? 'Tester …' : 'Test tilkobling og hent prosjekt-tre'}
-			</button>
+			</Button>
 			{#if erOnline()}
-				<span class="hint onlinetag">konfigurert</span>
-			{:else}
-				<span class="hint">tom = offline (alt lagres bare lokalt)</span>
+				<span class="hint online">konfigurert</span>
 			{/if}
 		</div>
 		{#if app.treeFetchedAt}
@@ -49,68 +57,59 @@
 		{/if}
 	</section>
 
-	<section class="card">
+	<section class="kort">
 		<h2>Kamera</h2>
-		<label>
-			<span>Klientnavn (kameraet søker etter dette)</span>
-			<input bind:value={app.clientName} placeholder="Fredriks Mac" disabled={erIGang()} />
-		</label>
+		<Field>
+			<FieldLabel>Klientnavn (kameraet søker etter dette)</FieldLabel>
+			<Input bind:value={app.clientName} placeholder="Fredriks Mac" disabled={erIGang()} />
+		</Field>
 	</section>
 
-	<section class="card">
+	<section class="kort">
 		<h2>Bibliotek</h2>
-		<label>
-			<span>Biblioteksrot (år/prosjekt-mapper)</span>
-			<input bind:value={app.dir} placeholder="~/Pictures/Fuji" disabled={erIGang()} />
-		</label>
-		<label>
-			<span>Standard år (tomt = første bildes dato)</span>
-			<input bind:value={app.yearText} placeholder="2026" disabled={erIGang()} />
-		</label>
+		<Field>
+			<FieldLabel>Biblioteksrot (år/prosjekt-mapper)</FieldLabel>
+			<Input bind:value={app.dir} placeholder="~/Pictures/Fuji" disabled={erIGang()} />
+		</Field>
+		<Field>
+			<FieldLabel>Standard år (tomt = første bildes dato)</FieldLabel>
+			<Input bind:value={app.yearText} placeholder="2026" inputmode="numeric" disabled={erIGang()} />
+		</Field>
 	</section>
-</main>
+</div>
 
 <style>
-	main {
-		display: flex;
-		flex-direction: column;
-		gap: 16px;
+	.kort {
+		background: var(--ui-background);
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+		padding: 1rem;
 	}
-	label {
-		display: grid;
-		grid-template-columns: 240px 1fr;
-		align-items: center;
-		gap: 10px;
-		margin-bottom: 10px;
-		font-size: 0.9rem;
-	}
-	label span {
-		color: var(--muted, #888);
-	}
-	.controls {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		flex-wrap: wrap;
-	}
-	button.small {
-		padding: 4px 12px;
+
+	.kort h2 {
+		margin: 0 0 0.6rem;
 		font-size: 0.8rem;
-		background: var(--card, rgba(128, 128, 128, 0.1));
-		color: inherit;
-		border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
-		font-weight: 400;
-		border-radius: 8px;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		color: var(--ui-muted-foreground);
 	}
-	button.small:disabled {
-		opacity: 0.4;
+
+	.row {
+		margin-block-start: 0.6rem;
 	}
+
 	.hint {
-		color: var(--muted, #888);
+		color: var(--ui-muted-foreground);
 		font-size: 0.85rem;
 	}
-	.onlinetag {
-		color: #34c759;
+
+	.online {
+		color: var(--ui-primary);
 		font-weight: 600;
+	}
+
+	:global(button.liten) {
+		font-size: 0.85rem;
+		padding: 0.3rem 0.8rem;
 	}
 </style>

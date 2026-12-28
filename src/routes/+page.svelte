@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-	import { app, addLog, type SyncEvent } from '../lib/appstate.svelte';
-	import ImportTab from '../lib/components/ImportTab.svelte';
-	import ProsjekterTab from '../lib/components/ProsjekterTab.svelte';
-	import ProsjektDetalj from '../lib/components/ProsjektDetalj.svelte';
-	import InnstillingerTab from '../lib/components/InnstillingerTab.svelte';
+	import { app, addLog, type SyncEvent } from '#lib/appstate.svelte';
+	import ImportTab from '#lib/components/ImportTab.svelte';
+	import ProsjekterTab from '#lib/components/ProsjekterTab.svelte';
+	import ProsjektDetalj from '#lib/components/ProsjektDetalj.svelte';
+	import InnstillingerTab from '#lib/components/InnstillingerTab.svelte';
 
 	function onEvent(ev: SyncEvent) {
 		switch (ev.type) {
@@ -168,39 +168,6 @@
 	});
 </script>
 
-<header>
-	<h1>Fuji Transfer</h1>
-	{#if app.detalj}
-		<nav class="faner">
-			<button class="fane" onclick={() => (app.detalj = null)}>← Prosjekter</button>
-		</nav>
-	{:else}
-		<nav class="faner">
-			<button
-				class="fane"
-				class:aktiv={app.tab === 'import'}
-				onclick={() => (app.tab = 'import')}
-			>
-				Import
-			</button>
-			<button
-				class="fane"
-				class:aktiv={app.tab === 'prosjekter'}
-				onclick={() => (app.tab = 'prosjekter')}
-			>
-				Prosjekter
-			</button>
-			<button
-				class="fane"
-				class:aktiv={app.tab === 'innstillinger'}
-				onclick={() => (app.tab = 'innstillinger')}
-			>
-				Innstillinger
-			</button>
-		</nav>
-	{/if}
-</header>
-
 {#if app.detalj}
 	<ProsjektDetalj />
 {:else if app.tab === 'import'}
@@ -210,63 +177,3 @@
 {:else}
 	<InnstillingerTab />
 {/if}
-
-<style>
-	header {
-		display: flex;
-		align-items: center;
-		gap: 24px;
-		margin-bottom: 18px;
-		flex-wrap: wrap;
-	}
-	header h1 {
-		margin: 0;
-		font-size: 1.4rem;
-		letter-spacing: -0.02em;
-	}
-	.faner {
-		display: flex;
-		gap: 4px;
-	}
-	.fane {
-		background: none;
-		border: none;
-		color: var(--muted, #888);
-		padding: 8px 16px;
-		font-size: 0.95rem;
-		font-weight: 500;
-		border-radius: 8px;
-		cursor: pointer;
-	}
-	.fane.aktiv {
-		background: var(--card, rgba(128, 128, 128, 0.12));
-		color: inherit;
-	}
-	:global(body) {
-		margin: 0;
-		font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-	}
-	:global(#app) {
-		max-width: 900px;
-		margin: 0 auto;
-		padding: 20px 24px 48px;
-	}
-	:global(.card) {
-		background: var(--card, rgba(128, 128, 128, 0.08));
-		border: 1px solid var(--border, rgba(128, 128, 128, 0.2));
-		border-radius: 12px;
-		padding: 16px;
-	}
-	:global(input) {
-		background: transparent;
-		border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
-		border-radius: 8px;
-		padding: 8px 10px;
-		color: inherit;
-		font: inherit;
-	}
-	:global(input:focus) {
-		outline: none;
-		border-color: #34c759;
-	}
-</style>

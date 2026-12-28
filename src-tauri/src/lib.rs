@@ -650,6 +650,7 @@ async fn hent_server_bilder(
         }
         let reader = resp.into_reader();
         let mut antall = 0usize;
+        use std::io::BufRead as _;
         for linje in std::io::BufReader::new(reader).lines() {
             let linje = linje.map_err(|e| format!("lesefeil: {e}"))?;
             if linje.trim().is_empty() {

@@ -652,14 +652,15 @@ fn hent_server_bilder(
 }
 
 fn uri_sikker(navn: &str) -> String {
+    // Behold trygge tegn (inkl. æøå — SvelteKit tåler rå UTF-8 i stien),
+    // prosent-kod resten byte for byte.
     navn.chars()
-        .map(|c| {
+        .flat_map(|c| {
+            let s = c.to_string();
             if c.is_ascii_alphanumeric() || " ._-æøåÆØÅ".contains(c) {
-                c.to_string()
-            } else if c == '/' {
-                "/".to_string()
+                s
             } else {
-                format!("%{c:X}")
+                s.bytes().map(|b| format!("%{b:02X}")).collect::<String>()
             }
         })
         .collect()

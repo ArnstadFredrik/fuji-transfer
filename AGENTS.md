@@ -29,8 +29,11 @@ IKKE kopier komponentene hit igjen.
 
 1. `.npmrc` i repoet peker `@arnstadfredrik` på
    `https://npm.pkg.github.com` med `_authToken=${NPM_TOKEN}`.
-2. Lokalt på Mac: `export NPM_TOKEN=<PAT med read:packages>` (f.eks.
-   `gh auth token` hvis tokenet ditt har pakke-tilgang) før `npm install`.
+2. Lokalt på Mac ligger tokenet i `.env` (`NPM_TOKEN=<PAT med
+   read:packages>`). Npm-scriptene (`npm run tauri dev/build`, `dev`,
+   `build`) laster `.env` automatisk via `scripts/with-env.sh`. Manuell
+   `npm install` må kjøres gjennom samme laster:
+   `sh scripts/with-env.sh npm install` (eller `npm run env:install`).
 3. CI (ci.yml) leser `NPM_TOKEN`-secreten — **den må settes i repoets
    Settings → Secrets and variables → Actions før CI bygger grønt.**
 

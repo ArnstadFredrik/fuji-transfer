@@ -8,13 +8,14 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"scripts": {
-		"dev": "vite dev",
-		"build": "vite build",
-		"preview": "vite preview",
+		"dev": "sh scripts/with-env.sh vite dev",
+		"build": "sh scripts/with-env.sh vite build",
+		"preview": "sh scripts/with-env.sh vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"tauri": "tauri"
+		"tauri": "sh scripts/with-env.sh tauri",
+		"env:install": "sh scripts/with-env.sh npm install"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-static": "^4.0.2",
@@ -27,10 +28,10 @@
 		"vite": "^8.3.8"
 	},
 	"dependencies": {
+		"@arnstadfredrik/bilde-ui": "^0.1.0",
 		"@lucide/svelte": "^1.96.0",
 		"@tauri-apps/api": "^2.9.2",
 		"@ui-sdk/core": "^0.1.0-beta.26",
-		"@ui-sdk/svelte": "^0.1.0-beta.26",
-		"@arnstadfredrik/bilde-ui": "^0.1.0"
+		"@ui-sdk/svelte": "^0.1.0-beta.26"
 	}
 }

@@ -20,10 +20,18 @@ opplastingskode — ikke gjenoppfinn kontrakten her.
 
 Presentasjonskomponentene som skal være LIKE i begge appene
 (`ArSGruppe`, `Filterbar`, `StatusListe`/`StatusIkon`/`STATUS_TEKST`,
-`haptikk`, `FilStatus`/`FilFremdrift`) bor i
+`haptikk`, `FilStatus`/`FilFremdrift`, `HovedMeny`, `AarValg`, `StatKort`
+og basisstilene i `tema.css`) bor i
 `ui/`-biblioteket i bilde-inject-repoet og publiseres til GitHub
 Packages ved hver `v*`-tag. Dette repoet konsumerer dem derfra —
-IKKE kopier komponentene hit igjen.
+**ALDRI kopier komponenter hit igjen.**
+
+**Regel fremover:** enhver NY presentasjonskomponent som kan tjene begge
+appene (importflyt, prosjektvisning, meny, status, kort, merker) bygges
+i `ui/src/lib/` i bilde-inject-repoet (props + callbacks, aldri app-eid
+tilstand) og tas i bruk herfra — ikke som lokal kopi her. Bare
+fuji-spesifikke komponenter (Tauri-integrasjon, appstate-koblinger)
+skrives i dette repoet.
 
 **Installasjon krever autentisering** (pakken er privat):
 

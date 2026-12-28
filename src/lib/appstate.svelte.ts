@@ -47,11 +47,13 @@ export type Bilde = {
 	file: string;
 	subfolder: string;
 	raw: boolean;
-	preview: string | null;
 	rating: number;
 	flag: boolean;
 	tags: string[];
 	rotasjon?: number;
+	preview?: string | null;
+	/** Samme innhold (SHA-256) finnes også her (serverens duplikatinfo). */
+	duplikatAv?: string | null;
 };
 
 export const app = $state({

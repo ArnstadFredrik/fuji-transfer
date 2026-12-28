@@ -20,6 +20,8 @@
 		tags: string[];
 		rotasjon: number;
 		src: string | null;
+		/** Samme innhold (SHA-256) finnes også her — serverens duplikatinfo. */
+		duplikatAv: string | null;
 		/** Server-prosjekt: meta går rett til serveren. Lokalt: sidecar + push. */
 		kilde: 'server' | 'lokal';
 		opplastet: boolean;
@@ -99,6 +101,7 @@
 						tags: b.tags,
 						rotasjon: b.rotasjon ?? 0,
 						src: serverPreviewUrl(b),
+						duplikatAv: b.duplikatAv ?? null,
 						kilde: 'server',
 						opplastet: true
 					});
@@ -143,6 +146,7 @@
 			tags: b.tags,
 			rotasjon: b.rotasjon ?? 0,
 			src: serverPreviewUrl(b),
+			duplikatAv: b.duplikatAv ?? null,
 			kilde: 'server',
 			opplastet: true
 		}));
@@ -174,6 +178,7 @@
 				tags: l.tags,
 				rotasjon: 0,
 				src: sti ? `preview://localhost/?sti=${encodeURIComponent(sti)}` : null,
+				duplikatAv: null,
 				kilde: 'lokal',
 				opplastet: l.uploaded
 			} satisfies GalleriBilde;
@@ -392,7 +397,12 @@
 						{#if b.flag}
 							<span class="merke ok">🚩 Valgt</span>
 						{/if}
-					</div>
+						{#if b.duplikatAv}
+							<span class="merke duplikat" title={`Samme innhold finnes også: ${b.duplikatAv}`}>
+								<CopyIcon aria-hidden="true" size={11} /> Duplikat
+							</span>
+						{/if}
+						</div>
 				</li>
 			{/each}
 		</ul>
@@ -425,6 +435,12 @@
 					<p class="hint">
 						{current.subfolder} · bilde {viewerIndex + 1} av {synlige.length}
 					</p>
+					{#if current.duplikatAv}
+						<p class="merke duplikat" title={`Samme innhold finnes også: ${current.duplikatAv}`}>
+							<CopyIcon aria-hidden="true" size={11} /> Duplikat — samme innhold:
+							{current.duplikatAv}
+						</p>
+					{/if}
 
 					<div class="felt">
 						<span class="felt-leder">Vurdering</span>
@@ -592,6 +608,15 @@
 
 	.merke.ok {
 		color: var(--ui-primary);
+		font-weight: 600;
+	}
+
+	.merke.duplikat {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: var(--ui-warning, #b45309);
+		font-size: 0.72rem;
 		font-weight: 600;
 	}
 

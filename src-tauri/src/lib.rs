@@ -786,6 +786,26 @@ async fn server_roter(
     .map_err(|e| format!("trådfeil: {e}"))?
 }
 
+/// GET /api/duplikater fra serveren — grupper av samme innhold (SHA-256)
+/// lagret flere steder. Les-only oversikt, som web-uiens Duplikater-side.
+#[tauri::command]
+async fn hent_duplikater(inject_url: String) -> Result<serde_json::Value, String> {
+    let url = format!("{}/api/duplikater", inject_url.trim_end_matches('/'));
+    tauri::async_runtime::spawn_blocking(move || {
+        let resp = ureq::get(&url)
+            .timeout(std::time::Duration::from_secs(60))
+            .call()
+            .map_err(|e| format!("kunne ikke nå serveren: {e}"))?;
+        if resp.status() != 200 {
+            return Err(format!("serveren svarte {}", resp.status()));
+        }
+        resp.into_json::<serde_json::Value>()
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
+}
+
 #[tauri::command]
 fn sync_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
@@ -830,6 +850,7 @@ pub fn run() {
             list_local_bilder,
             push_fil,
             hent_server_bilder,
+            hent_duplikater,
             server_meta,
             server_roter,
             cancel_sync,

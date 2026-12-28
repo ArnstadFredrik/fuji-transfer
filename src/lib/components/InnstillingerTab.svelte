@@ -22,6 +22,28 @@
 			tester = false;
 		}
 	}
+
+	type DuplikatBilde = { prosjekt: string; subfolder: string; fil: string };
+	type DuplikatGruppe = { hash: string; bilder: DuplikatBilde[] };
+
+	let henterDuplikater = $state(false);
+	let duplikater = $state<DuplikatGruppe[] | null>(null);
+
+	async function hentDuplikater() {
+		if (!erOnline()) return;
+		henterDuplikater = true;
+		try {
+			const v = await invoke<{ grupper: DuplikatGruppe[] }>('hent_duplikater', {
+				injectUrl: app.injectUrl
+			});
+			duplikater = v.grupper;
+			addLog(`Duplikater: ${v.grupper.length} gruppe(r) på serveren.`);
+		} catch (e) {
+			addLog(`Kunne ikke hente duplikater: ${e}`);
+		} finally {
+			henterDuplikater = false;
+		}
+	}
 </script>
 
 <div class="stack">
@@ -76,6 +98,44 @@
 			<Input bind:value={app.yearText} placeholder="2026" inputmode="numeric" disabled={erIGang()} />
 		</Field>
 	</section>
+
+	<!-- Duplikater: samme innhold (SHA-256) lagret flere steder på serveren.
+	     Les-only, som web-uiens Innstillinger → Duplikater. -->
+	<section class="kort">
+		<h2>Duplikater</h2>
+		<p class="hint">
+			Samme innhold (SHA-256) lagret flere steder i biblioteket — typisk
+			importert før duplikatdeteksjonen kom. Les-only: appen sletter aldri.
+		</p>
+		<div class="row">
+			<Button
+				class="liten"
+				onclick={hentDuplikater}
+				disabled={!erOnline() || henterDuplikater}
+			>
+				{henterDuplikater ? 'Henter …' : 'Sjekk duplikater på serveren'}
+			</Button>
+			{#if duplikater !== null}
+				<span class="hint">
+					{duplikater.length === 0
+						? 'Ingen duplikater — hvert innhold finnes bare ett sted.'
+						: `${duplikater.length} gruppe${duplikater.length === 1 ? '' : 'r'}`}
+				</span>
+			{/if}
+		</div>
+		{#each duplikater ?? [] as gruppe, i (gruppe.hash)}
+			<div class="dupgruppe">
+				<span class="duphash">{gruppe.hash.slice(0, 12)}…</span>
+				<ul>
+					{#each gruppe.bilder as bilde (bilde.prosjekt + bilde.fil)}
+						<li>
+							{bilde.prosjekt}/{bilde.subfolder}/{bilde.fil}
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/each}
+	</section>
 </div>
 
 <style>
@@ -106,6 +166,25 @@
 	.online {
 		color: var(--ui-primary);
 		font-weight: 600;
+	}
+
+	.dupgruppe {
+		margin-block-start: 0.6rem;
+		padding: 0.5rem 0.75rem;
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+	}
+
+	.duphash {
+		font-family: var(--ui-font-mono, ui-monospace, monospace);
+		font-size: 0.75rem;
+		color: var(--ui-warning, #b45309);
+	}
+
+	.dupgruppe ul {
+		margin: 0.25rem 0 0;
+		padding-inline-start: 1rem;
+		font-size: 0.85rem;
 	}
 
 	:global(button.liten) {

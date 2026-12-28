@@ -1,11 +1,23 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
+	import { CameraIcon, CopyIcon, FolderOpenIcon, HardDriveIcon, ListIcon } from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Checkbox } from '@ui-sdk/svelte/checkbox';
 	import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
 	import { Input } from '@ui-sdk/svelte/input';
 	import { Label } from '@ui-sdk/svelte/label';
+	import { InnstillingerSkall, Kort, type Innstillingsside } from '@arnstadfredrik/bilde-ui';
 	import { app, addLog, erOnline, erIGang } from '../appstate.svelte';
+
+	const sider: Innstillingsside[] = [
+		{ nokkel: 'server', tekst: 'Server', ikon: HardDriveIcon },
+		{ nokkel: 'kamera', tekst: 'Kamera', ikon: CameraIcon },
+		{ nokkel: 'bibliotek', tekst: 'Bibliotek', ikon: FolderOpenIcon },
+		{ nokkel: 'jobber', tekst: 'Jobber', ikon: ListIcon },
+		{ nokkel: 'duplikater', tekst: 'Duplikater', ikon: CopyIcon }
+	];
+
+	let aktiv = $state('server');
 
 	let tester = $state(false);
 
@@ -110,189 +122,173 @@
 	}
 </script>
 
-<div class="stack">
-	<section class="kort">
-		<h2>bilde-inject server</h2>
-		<Field>
-			<FieldLabel>Server-URL</FieldLabel>
-			<Input
-				bind:value={app.injectUrl}
-				placeholder="http://10.0.0.5:3000"
-				disabled={erIGang()}
-				autocomplete="off"
-				inputmode="url"
-			/>
-			<FieldDescription>Tom = offline (alt lagres bare lokalt)</FieldDescription>
-		</Field>
-		<div class="row">
-			<Button
-				class="liten"
-				onclick={testTilkobling}
-				disabled={!erOnline() || tester || erIGang()}
-			>
-				{tester ? 'Tester …' : 'Test tilkobling og hent prosjekt-tre'}
-			</Button>
-			{#if erOnline()}
-				<span class="hint online">konfigurert</span>
-			{/if}
-		</div>
-		{#if app.treeFetchedAt}
-			<p class="hint">
-				Prosjekt-tre sist hentet {new Date(app.treeFetchedAt * 1000).toLocaleString('nb-NO')}.
-			</p>
-		{/if}
-	</section>
-
-	<section class="kort">
-		<h2>Kamera</h2>
-		<Field>
-			<FieldLabel>Klientnavn (kameraet søker etter dette)</FieldLabel>
-			<Input bind:value={app.clientName} placeholder="Fredriks Mac" disabled={erIGang()} />
-		</Field>
-	</section>
-
-	<section class="kort">
-		<h2>Bibliotek</h2>
-		<Field>
-			<FieldLabel>Biblioteksrot (år/prosjekt-mapper)</FieldLabel>
-			<Input bind:value={app.dir} placeholder="~/Pictures/Fuji" disabled={erIGang()} />
-		</Field>
-		<Field>
-			<FieldLabel>Standard år (tomt = første bildes dato)</FieldLabel>
-			<Input bind:value={app.yearText} placeholder="2026" inputmode="numeric" disabled={erIGang()} />
-		</Field>
-		<div class="row">
-			<Checkbox
-				id="bakgrunnsjobb"
-				checked={bakgrunnsjobb}
-				onCheckedChange={(checked) => {
-					bakgrunnsjobb = checked === true;
-					void bakgrunnsJobbEndret();
-				}}
-				disabled={erIGang() || !erOnline()}
-			/>
-			<Label for="bakgrunnsjobb">Bakgrunnsopplasting når appen er lukket</Label>
-		</div>
-		<p class="hint">
-			LaunchAgent kjører hvert 5. minutt og pusher uopplastede filer til
-			serveren — bare når appen ikke kjører (lås mot overlapp).
-			{#if erDev()}
-				Dev-versjonen fjerner jobben automatisk ved stop.
-			{/if}
-			{#if bakgrunnsFeil}
-				<span class="hint feil-tekst">{bakgrunnsFeil}</span>
-			{/if}
-		</p>
-	</section>
-
-	<!-- Jobber: appens opplastings-/importjobber + serverens jobbko -->
-	<section class="kort">
-		<h2>Jobber</h2>
-		{#if app.jobber.length > 0}
-			<ul class="jobbeliste">
-				{#each app.jobber as jobb (jobb.id)}
-					<li data-status={jobb.status}>
-						<span class="jobb-navn">
-							{jobb.prosjekt || 'Staging'}
-							<span class="jobb-kilde">{jobb.kilde === 'kamera' ? 'kamera' : jobb.kilde === 'mappe' ? 'mappe' : 'filer'}</span>
-						</span>
-						<span class="jobb-status">
-							{#if jobb.status === 'kjoerer'}
-								Kjører …
-							{:else if jobb.status === 'feilet'}
-								Feilet{jobb.tekst ? ` — ${jobb.tekst}` : ''}
-							{:else}
-								{jobb.placed} plassert · {jobb.uploaded} opplastet · {jobb.skipped} hoppet over{jobb.failed > 0 ? ` · ${jobb.failed} feilet` : ''}
-							{/if}
-						</span>
-						<span class="jobb-tid">{new Date(jobb.startet).toLocaleTimeString('nb-NO')}</span>
-					</li>
-				{/each}
-			</ul>
-		{:else}
-			<p class="hint">Ingen opplastingsjobber ennå.</p>
-		{/if}
-
-		<div class="row">
-			<Button
-				class="liten"
-				onclick={hentJobbko}
-				disabled={!erOnline() || henterKo}
-			>
-				{henterKo ? 'Henter …' : 'Serverens bakgrunnsjobber'}
-			</Button>
-		</div>
-		{#each jobbko ?? [] as j (j.navn)}
-			<div class="ko-rad">
-				<span class="ko-navn">{j.navn}</span>
-				<span class="ko-status" data-status={j.status}>
-					{#if j.status === 'kjoerer'}Kjører{:else if j.status === 'i-ko'}I kø{:else}Tom{/if}
-					{#if j.sist}
-						· sist {new Date(j.sist.start * 1000).toLocaleTimeString('nb-NO')}
-						({j.sist.status === 'ok' ? 'ok' : 'feil'})
-					{/if}
-				</span>
+<InnstillingerSkall {sider} aktivNokkel={aktiv} onVelg={(nokkel) => (aktiv = nokkel)}>
+	{#if aktiv === 'server'}
+		<Kort tittel="bilde-inject server">
+			<Field>
+				<FieldLabel>Server-URL</FieldLabel>
+				<Input
+					bind:value={app.injectUrl}
+					placeholder="http://10.0.0.5:3000"
+					disabled={erIGang()}
+					autocomplete="off"
+					inputmode="url"
+				/>
+				<FieldDescription>Tom = offline (alt lagres bare lokalt)</FieldDescription>
+			</Field>
+			<div class="row">
+				<Button
+					class="liten"
+					onclick={testTilkobling}
+					disabled={!erOnline() || tester || erIGang()}
+				>
+					{tester ? 'Tester …' : 'Test tilkobling og hent prosjekt-tre'}
+				</Button>
+				{#if erOnline()}
+					<span class="hint online">konfigurert</span>
+				{/if}
 			</div>
-		{/each}
-	</section>
-
-	<!-- Duplikater: samme innhold (SHA-256) lagret flere steder på serveren.
-	     Les-only, som web-uiens Innstillinger → Duplikater. -->
-	<section class="kort">
-		<h2>Duplikater</h2>
-		<p class="hint">
-			Samme innhold (SHA-256) lagret flere steder i biblioteket — typisk
-			importert før duplikatdeteksjonen kom. Les-only: appen sletter aldri.
-		</p>
-		<div class="row">
-			<Button
-				class="liten"
-				onclick={hentDuplikater}
-				disabled={!erOnline() || henterDuplikater}
-			>
-				{henterDuplikater ? 'Henter …' : 'Sjekk duplikater på serveren'}
-			</Button>
-			{#if duplikater !== null}
-				<span class="hint">
-					{duplikater.length === 0
-						? 'Ingen duplikater — hvert innhold finnes bare ett sted.'
-						: `${duplikater.length} gruppe${duplikater.length === 1 ? '' : 'r'}`}
-				</span>
+			{#if app.treeFetchedAt}
+				<p class="hint">
+					Prosjekt-tre sist hentet {new Date(app.treeFetchedAt * 1000).toLocaleString('nb-NO')}.
+				</p>
 			{/if}
-		</div>
-		{#each duplikater ?? [] as gruppe, i (gruppe.hash)}
-			<div class="dupgruppe">
-				<span class="duphash">{gruppe.hash.slice(0, 12)}…</span>
-				<ul>
-					{#each gruppe.bilder as bilde (bilde.prosjekt + bilde.fil)}
-						<li>
-							{bilde.prosjekt}/{bilde.subfolder}/{bilde.fil}
+		</Kort>
+	{:else if aktiv === 'kamera'}
+		<Kort tittel="Kamera">
+			<Field>
+				<FieldLabel>Klientnavn (kameraet søker etter dette)</FieldLabel>
+				<Input bind:value={app.clientName} placeholder="Fredriks Mac" disabled={erIGang()} />
+			</Field>
+		</Kort>
+	{:else if aktiv === 'bibliotek'}
+		<Kort tittel="Bibliotek">
+			<Field>
+				<FieldLabel>Biblioteksrot (år/prosjekt-mapper)</FieldLabel>
+				<Input bind:value={app.dir} placeholder="~/Pictures/Fuji" disabled={erIGang()} />
+			</Field>
+			<Field>
+				<FieldLabel>Standard år (tomt = første bildes dato)</FieldLabel>
+				<Input bind:value={app.yearText} placeholder="2026" inputmode="numeric" disabled={erIGang()} />
+			</Field>
+			<div class="row">
+				<Checkbox
+					id="bakgrunnsjobb"
+					checked={bakgrunnsjobb}
+					onCheckedChange={(checked) => {
+						bakgrunnsjobb = checked === true;
+						void bakgrunnsJobbEndret();
+					}}
+					disabled={erIGang() || !erOnline()}
+				/>
+				<Label for="bakgrunnsjobb">Bakgrunnsopplasting når appen er lukket</Label>
+			</div>
+			<p class="hint">
+				LaunchAgent kjører hvert 5. minutt og pusher uopplastede filer til
+				serveren — bare når appen ikke kjører (lås mot overlapp).
+				{#if erDev()}
+					Dev-versjonen fjerner jobben automatisk ved stop.
+				{/if}
+				{#if bakgrunnsFeil}
+					<span class="hint feil-tekst">{bakgrunnsFeil}</span>
+				{/if}
+			</p>
+		</Kort>
+	{:else if aktiv === 'jobber'}
+		<Kort tittel="Opplastingsjobber">
+			{#if app.jobber.length > 0}
+				<ul class="jobbeliste">
+					{#each app.jobber as jobb (jobb.id)}
+						<li data-status={jobb.status}>
+							<span class="jobb-navn">
+								{jobb.prosjekt || 'Staging'}
+								<span class="jobb-kilde">{jobb.kilde === 'kamera' ? 'kamera' : jobb.kilde === 'mappe' ? 'mappe' : 'filer'}</span>
+							</span>
+							<span class="jobb-status">
+								{#if jobb.status === 'kjoerer'}
+									Kjører …
+								{:else if jobb.status === 'feilet'}
+									Feilet{jobb.tekst ? ` — ${jobb.tekst}` : ''}
+								{:else}
+									{jobb.placed} plassert · {jobb.uploaded} opplastet · {jobb.skipped} hoppet over{jobb.failed > 0 ? ` · ${jobb.failed} feilet` : ''}
+								{/if}
+							</span>
+							<span class="jobb-tid">{new Date(jobb.startet).toLocaleTimeString('nb-NO')}</span>
 						</li>
 					{/each}
 				</ul>
+			{:else}
+				<p class="hint">Ingen opplastingsjobber ennå.</p>
+			{/if}
+		</Kort>
+		<Kort tittel="Serverens bakgrunnsjobber">
+			<div class="row">
+				<Button
+					class="liten"
+					onclick={hentJobbko}
+					disabled={!erOnline() || henterKo}
+				>
+					{henterKo ? 'Henter …' : 'Hent'}
+				</Button>
 			</div>
-		{/each}
-	</section>
-</div>
+			{#each jobbko ?? [] as j (j.navn)}
+				<div class="ko-rad">
+					<span class="ko-navn">{j.navn}</span>
+					<span class="ko-status" data-status={j.status}>
+						{#if j.status === 'kjoerer'}Kjører{:else if j.status === 'i-ko'}I kø{:else}Tom{/if}
+						{#if j.sist}
+							· sist {new Date(j.sist.start * 1000).toLocaleTimeString('nb-NO')}
+							({j.sist.status === 'ok' ? 'ok' : 'feil'})
+						{/if}
+					</span>
+				</div>
+			{/each}
+		</Kort>
+	{:else if aktiv === 'duplikater'}
+		<Kort tittel="Duplikater">
+			<p class="hint">
+				Samme innhold (SHA-256) lagret flere steder i biblioteket — typisk
+				importert før duplikatdeteksjonen kom. Les-only: appen sletter aldri.
+			</p>
+			<div class="row">
+				<Button
+					class="liten"
+					onclick={hentDuplikater}
+					disabled={!erOnline() || henterDuplikater}
+				>
+					{henterDuplikater ? 'Henter …' : 'Sjekk duplikater på serveren'}
+				</Button>
+				{#if duplikater !== null}
+					<span class="hint">
+						{duplikater.length === 0
+							? 'Ingen duplikater — hvert innhold finnes bare ett sted.'
+							: `${duplikater.length} gruppe${duplikater.length === 1 ? '' : 'r'}`}
+					</span>
+				{/if}
+			</div>
+			{#each duplikater ?? [] as gruppe (gruppe.hash)}
+				<div class="dupgruppe">
+					<span class="duphash">{gruppe.hash.slice(0, 12)}…</span>
+					<ul>
+						{#each gruppe.bilder as bilde (bilde.prosjekt + bilde.fil)}
+							<li>
+								{bilde.prosjekt}/{bilde.subfolder}/{bilde.fil}
+							</li>
+						{/each}
+					</ul>
+				</div>
+			{/each}
+		</Kort>
+	{/if}
+</InnstillingerSkall>
 
 <style>
-	.kort {
-		background: var(--ui-background);
-		border: 1px solid var(--ui-border);
-		border-radius: var(--ui-radius);
-		padding: 1rem;
-	}
-
-	.kort h2 {
-		margin: 0 0 0.6rem;
-		font-size: 0.8rem;
-		text-transform: uppercase;
-		letter-spacing: 0.08em;
-		color: var(--ui-muted-foreground);
-	}
-
 	.row {
 		margin-block-start: 0.6rem;
+		display: flex;
+		gap: 0.75rem;
+		align-items: center;
+		flex-wrap: wrap;
 	}
 
 	.hint {
@@ -312,7 +308,7 @@
 
 	.jobbeliste {
 		list-style: none;
-		margin: 0 0 0.75rem;
+		margin: 0;
 		padding: 0;
 		display: flex;
 		flex-direction: column;

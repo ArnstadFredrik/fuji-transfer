@@ -39,9 +39,14 @@
 	}
 
 	function startFraDrawer() {
-		if (!app.drawer || !valgt) return;
+		if (!app.drawer) return;
+		// Nytt prosjekt (erNytt) har ingen valgt kandidat — navnet kommer fra
+		// søkefeltet; år fra valgt kandidat, ellers år-feltet, ellers fra bilde
+		const navn = (valgt?.name ?? sok.trim()).trim();
+		if (!navn) return;
 		const { source, files } = app.drawer;
-		const project = valgt.name;
+		const project = navn;
+		const ar = valgt?.year ?? (app.yearText.trim() ? Number(app.yearText.trim()) : null);
 		app.project = project;
 		app.phase = 'downloading';
 		app.currentFiles = [];
@@ -52,7 +57,7 @@
 				files,
 				dir: app.dir,
 				project,
-				year: valgt.year ?? (app.yearText.trim() ? Number(app.yearText.trim()) : null),
+				year: ar,
 				clientName: app.clientName || null,
 				injectUrl: app.injectUrl || null
 			}).catch((e) => {
@@ -65,7 +70,7 @@
 				sourceDir: source,
 				dir: app.dir,
 				project,
-				year: valgt.year ?? (app.yearText.trim() ? Number(app.yearText.trim()) : null),
+				year: ar,
 				clientName: app.clientName || null,
 				injectUrl: app.injectUrl || null
 			}).catch((e) => {
@@ -196,8 +201,10 @@
 				<Button
 					variant="solid"
 					data-variant="solid"
-					disabled={!valgt ||
-						!valgt.name.trim() ||
+					// Nytt prosjekt (erNytt) er også et gyldig valg — navnet
+					// kommer fra søkefeltet
+					disabled={(!valgt && !erNytt) ||
+						!sok.trim() ||
 						(!app.drawer.files && !app.drawer.source.trim())}
 					onclick={startFraDrawer}
 				>

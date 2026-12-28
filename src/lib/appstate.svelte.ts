@@ -14,9 +14,18 @@ export type FileProgress = {
 	name: string;
 	done: number;
 	total: number;
-	state: 'downloading' | 'done' | 'skipped';
+	state:
+		| 'downloading' // fra kamera
+		| 'importert' // plassert lokalt, ikke lastet opp
+		| 'hasher' // beregner SHA-256
+		| 'laster-opp' // opplasting pågår (done/total)
+		| 'ferdig' // opplastet til serveren
+		| 'skipped' // duplikat / finnes fra før
+		| 'feilet';
 	/** Full sti til filen når den er plassert (til thumbnail). */
 	sti?: string;
+	/** Årsak ved skipped/feilet (vises i draweren). */
+	årsak?: string;
 };
 
 export type SyncEvent = {

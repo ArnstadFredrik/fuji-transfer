@@ -241,6 +241,24 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             p.sti = Some(sti);
             p
         }
+        SyncEvent::Hashing { file } => {
+            let mut p = payload("hashing");
+            p.file = Some(file);
+            p
+        }
+        SyncEvent::UploadStarted { file, total } => {
+            let mut p = payload("upload-started");
+            p.file = Some(file);
+            p.total = Some(total);
+            p
+        }
+        SyncEvent::UploadProgress { file, done, total } => {
+            let mut p = payload("upload-progress");
+            p.file = Some(file);
+            p.done = Some(done);
+            p.total = Some(total);
+            p
+        }
         SyncEvent::Skipped { file } => {
             let mut p = payload("skipped");
             p.file = Some(file);

@@ -46,7 +46,7 @@
 			case 'download-done':
 				app.currentFiles = app.currentFiles.map((f) =>
 					f.name === ev.file
-						? { ...f, state: 'done', done: f.total, sti: ev.sti ?? f.sti }
+						? { ...f, state: 'importert', done: f.total, sti: ev.sti ?? f.sti }
 						: f
 				);
 				addLog(`Lastet ned ${ev.file}.`);
@@ -66,7 +66,7 @@
 				const sti = ev.sti ?? undefined;
 				app.currentFiles = [
 					...app.currentFiles.filter((f) => f.name !== navn && f.sti !== sti),
-					{ name: navn, done: 1, total: 1, state: 'done', sti }
+					{ name: navn, done: 1, total: 1, state: 'importert', sti }
 				];
 				addLog(`${ev.file} → ${ev.year}/${ev.project ?? ''}/${ev.mappe ?? ''}/`);
 				break;
@@ -78,13 +78,48 @@
 				};
 				addLog(`${ev.count ?? 0} filer venter på prosjektvalg (staging).`);
 				break;
+			case 'hashing':
+				app.currentFiles = app.currentFiles.map((f) =>
+					f.name === ev.file && f.state !== 'ferdig'
+						? { ...f, state: 'hasher' }
+						: f
+				);
+				break;
+			case 'upload-started':
+				app.currentFiles = app.currentFiles.map((f) =>
+					f.name === ev.file && f.state !== 'ferdig'
+						? { ...f, state: 'laster-opp', done: 0, total: ev.total ?? f.total }
+						: f
+				);
+				app.statusText = `Laster opp ${ev.file} …`;
+				break;
+			case 'upload-progress':
+				app.currentFiles = app.currentFiles.map((f) =>
+					f.name === ev.file && f.state === 'laster-opp'
+						? { ...f, done: ev.done ?? 0, total: ev.total ?? f.total }
+						: f
+				);
+				break;
 			case 'uploaded':
+				app.currentFiles = app.currentFiles.map((f) =>
+					f.name === ev.file ? { ...f, state: 'ferdig', done: f.total } : f
+				);
 				addLog(`Pushet ${ev.file} til bilde-inject.`);
 				break;
 			case 'upload-failed':
+				app.currentFiles = app.currentFiles.map((f) =>
+					f.name === ev.file
+						? { ...f, state: 'feilet', årsak: ev.reason ?? undefined }
+						: f
+				);
 				addLog(`Push feilet for ${ev.file}: ${ev.reason ?? '?'}`);
 				break;
 			case 'upload-skipped':
+				app.currentFiles = app.currentFiles.map((f) =>
+					f.name === ev.file
+						? { ...f, state: 'skipped', årsak: ev.reason ?? undefined }
+						: f
+				);
 				addLog(`${ev.file}: ${ev.reason ?? 'finnes fra før på serveren'} — hoppet over.`);
 				break;
 			case 'tree-updated':

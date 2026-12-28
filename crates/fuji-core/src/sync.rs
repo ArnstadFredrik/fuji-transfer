@@ -71,6 +71,21 @@ pub enum SyncEvent {
         /// Full sti til filen (til thumbnail i draweren)
         sti: String,
     },
+    /// Beregner SHA-256 før opplasting
+    Hashing {
+        file: String,
+    },
+    /// Opplasting startet (total = filstørrelse)
+    UploadStarted {
+        file: String,
+        total: u64,
+    },
+    /// Opplastingsprogresjon (throttlet, ~256 KB)
+    UploadProgress {
+        file: String,
+        done: u64,
+        total: u64,
+    },
     Skipped {
         file: String,
     },
@@ -312,6 +327,7 @@ pub fn push_single_file(
         .unwrap_or("fil")
         .to_string();
 
+    on_event(SyncEvent::Hashing { file: name.clone() });
     let hash = crate::sha256_fil(file)?;
 
     // Duplikatsjekk mot serveren FØR opplasting — samme innhold er allerede
@@ -324,10 +340,16 @@ pub fn push_single_file(
         return Ok((year, format!("duplikat: {hvor}")));
     }
 
-    // multipart: prosjekt + aar + fil (håndrullet)
-    let data = std::fs::read(file)?;
+    // multipart: prosjekt + aar + hash + fil — fil-delen STREAMES fra disken
+    // slik at vi kan rapportere opplastingsprogresjon (og slipper hele RAF-en
+    // i minnet).
+    let total = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+    on_event(SyncEvent::UploadStarted {
+        file: name.clone(),
+        total,
+    });
     let boundary = "----fujitransfer-7f3a9c2b1d";
-    let mut body = Vec::with_capacity(data.len() + 1024);
+    let mut prelude = Vec::with_capacity(1024);
     let mut part = |b: &mut Vec<u8>, field: &str, value: &str| {
         b.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         b.extend_from_slice(
@@ -336,18 +358,56 @@ pub fn push_single_file(
         b.extend_from_slice(value.as_bytes());
         b.extend_from_slice(b"\r\n");
     };
-    part(&mut body, "prosjekt", project);
-    part(&mut body, "aar", &year.to_string());
-    part(&mut body, "hash", &hash);
-    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-    body.extend_from_slice(
+    part(&mut prelude, "prosjekt", project);
+    part(&mut prelude, "aar", &year.to_string());
+    part(&mut prelude, "hash", &hash);
+    prelude.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    prelude.extend_from_slice(
         format!(
             "Content-Disposition: form-data; name=\"fil\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
         )
         .as_bytes(),
     );
-    body.extend_from_slice(&data);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let footer = format!("\r\n--{boundary}--\r\n");
+
+    // Leser filen og sender UploadProgress throttlet (~256 KB)
+    struct TellendeLeser<'e> {
+        inner: std::fs::File,
+        pos: u64,
+        total: u64,
+        navn: String,
+        sist: u64,
+        on_event: &'e dyn Fn(SyncEvent),
+    }
+    impl std::io::Read for TellendeLeser<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.inner.read(buf)?;
+            self.pos += n as u64;
+            if self.pos == self.total || self.pos - self.sist >= 262_144 {
+                (self.on_event)(SyncEvent::UploadProgress {
+                    file: self.navn.clone(),
+                    done: self.pos,
+                    total: self.total,
+                });
+                self.sist = self.pos;
+            }
+            Ok(n)
+        }
+    }
+
+    let les = TellendeLeser {
+        inner: std::fs::File::open(file)?,
+        pos: 0,
+        total,
+        navn: name.clone(),
+        sist: 0,
+        on_event,
+    };
+    let body_len = prelude.len() as u64 + total + footer.len() as u64;
+    use std::io::Read as _;
+    let body = std::io::Cursor::new(prelude)
+        .chain(les)
+        .chain(std::io::Cursor::new(footer));
 
     let resp = ureq::post(&format!("{url}/api/import/fil"))
         .timeout(std::time::Duration::from_secs(600))
@@ -355,7 +415,8 @@ pub fn push_single_file(
             "Content-Type",
             &format!("multipart/form-data; boundary={boundary}"),
         )
-        .send_bytes(&body)
+        .set("Content-Length", &body_len.to_string())
+        .send(body)
         .map_err(|e| Error::Http(e.to_string()))?;
     if resp.status() != 200 {
         let status = resp.status();

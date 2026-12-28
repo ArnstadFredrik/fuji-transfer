@@ -8,7 +8,60 @@
 		ProgressIndicator,
 		ProgressTrack
 	} from '@ui-sdk/svelte/progress';
-	import { app, addLog, matcher, type ServerProject } from '../appstate.svelte';
+	import { app, addLog, erIGang, matcher, type FileProgress, type ServerProject } from '../appstate.svelte';
+	import { StatusIkon } from '@arnstadfredrik/bilde-ui';
+
+	/** Desktop-status → pakkens FilFremdrift (StatusIkon velger ikon). */
+	function statusTilFremdrift(f: FileProgress) {
+		switch (f.state) {
+			case 'downloading':
+				return {
+					status: 'opplaster' as const,
+					detalj: 'Laster fra kamera',
+					opplastet: f.total ? Math.round((f.done * 100) / f.total) : undefined
+				};
+			case 'importert':
+				return { status: 'lagret' as const, detalj: 'Importert lokalt' };
+			case 'hasher':
+				return { status: 'leser' as const, detalj: 'Beregner hash' };
+			case 'laster-opp':
+				return {
+					status: 'opplaster' as const,
+					detalj: 'Laster opp',
+					opplastet: f.total ? Math.round((f.done * 100) / f.total) : undefined
+				};
+			case 'ferdig':
+				return { status: 'staget' as const, detalj: 'Lastet opp' };
+			case 'skipped':
+				return { status: 'duplikat' as const, detalj: f.årsak ?? 'Hoppet over' };
+			case 'feilet':
+				return { status: 'feilet' as const, detalj: f.årsak ?? 'Feilet' };
+		}
+	}
+
+	/** Norsk status-tekst per rad (detalj overstyrer der den finnes). */
+	function statusTekst(f: FileProgress): string {
+		switch (f.state) {
+			case 'downloading':
+				return `Laster fra kamera ${prosent(f)}`;
+			case 'importert':
+				return 'Importert lokalt';
+			case 'hasher':
+				return 'Beregner hash …';
+			case 'laster-opp':
+				return `Laster opp ${prosent(f)}`;
+			case 'ferdig':
+				return 'Lastet opp til serveren';
+			case 'skipped':
+				return f.årsak ?? 'Hoppet over';
+			case 'feilet':
+				return f.årsak ?? 'Feilet';
+		}
+	}
+
+	function prosent(f: FileProgress): string {
+		return f.total ? `${Math.round((f.done * 100) / f.total)} %` : '…';
+	}
 
 	// Prosjektvalg i draweren (fuzzy: navn eller år, subsekvens)
 	let sok = $state('');
@@ -260,7 +313,7 @@
 			</div>
 		{/if}
 
-		<!-- Kjører: statusliste med thumbnails (som bilde-inject) -->
+		<!-- Kjører: statusliste med thumbnails og status per fil (som bilde-inject) -->
 		{#if app.currentFiles.length > 0}
 			<ul class="statusliste">
 				{#each app.currentFiles as f (f.sti ?? f.name)}
@@ -272,16 +325,17 @@
 									alt=""
 									loading="lazy"
 								/>
+							{:else}
+								<StatusIkon fremdrift={undefined} busy={erIGang()} />
 							{/if}
 						</span>
-						<span class="filnavn" title={f.sti ?? f.name}>{f.name}</span>
-						{#if f.state === 'skipped'}
-							<span class="merke">finnes fra før</span>
-						{:else if f.state === 'done'}
-							<span class="merke ok">ferdig</span>
-						{:else}
-							<span class="merke">{Math.round((f.done * 100) / (f.total || 1))}%</span>
-						{/if}
+						<span class="rad-tekst">
+							<span class="filnavn" title={f.sti ?? f.name}>{f.name}</span>
+							<span class="status-tekst" data-status={statusTilFremdrift(f).status}>
+								{statusTekst(f)}
+							</span>
+						</span>
+						<StatusIkon fremdrift={statusTilFremdrift(f)} busy={erIGang()} />
 					</li>
 				{/each}
 			</ul>
@@ -455,6 +509,31 @@
 		gap: 0.5rem;
 	}
 
+	.rad-tekst {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		flex: 1;
+	}
+
+	.status-tekst {
+		font-size: 0.7rem;
+		color: var(--ui-muted-foreground);
+	}
+
+	.status-tekst[data-status='ferdig'],
+	.status-tekst[data-status='staget'] {
+		color: var(--ui-primary);
+	}
+
+	.status-tekst[data-status='feilet'] {
+		color: var(--ui-destructive);
+	}
+
+	.status-tekst[data-status='duplikat'] {
+		color: var(--ui-warning, #b45309);
+	}
+
 	.thumb {
 		flex: none;
 		width: 2.4rem;
@@ -474,22 +553,12 @@
 	}
 
 	.filnavn {
-		flex: 1;
+		flex: none;
 		font-family: var(--ui-font-mono, ui-monospace, monospace);
 		font-size: 0.78rem;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-
-	.merke {
-		font-size: 0.72rem;
-		color: var(--ui-muted-foreground);
-		flex: none;
-	}
-
-	.merke.ok {
-		color: var(--ui-primary);
-		font-weight: 600;
+		max-width: 100%;
 	}
 </style>

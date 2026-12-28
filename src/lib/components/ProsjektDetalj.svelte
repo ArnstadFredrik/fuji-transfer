@@ -9,11 +9,10 @@
 		StarIcon
 	} from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
-	import { Checkbox } from '@ui-sdk/svelte/checkbox';
 	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
-	import { Label } from '@ui-sdk/svelte/label';
 	import { Rating, RatingItem } from '@ui-sdk/svelte/rating';
 	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
+	import Filterbar from './prosjekt/filterbar.svelte';
 
 	type GalleriBilde = {
 		file: string;
@@ -32,7 +31,11 @@
 	let bilder = $state<GalleriBilde[]>([]);
 	let laster = $state(false);
 	let feiltekst = $state('');
-	let visRaa = $state(false);
+	// Filterbar (kopiert fra bilde-inject)
+	let minRating = $state(0);
+	let flagModus = $state<'alle' | 'flagget' | 'uflagget'>('alle');
+	let visAvviste = $state(false);
+	let kunRaw = $state(true);
 	// Storvisning: åpen + indeks i vist liste
 	let viewerApen = $state(false);
 	let viewerIndex = $state(0);
@@ -48,8 +51,22 @@
 		app.detalj !== null && (lokalKopi !== null || (app.detalj.onServer && erOnline()))
 	);
 
-	const synlige = $derived(bilder.filter((b) => visRaa || !b.raw));
+	const synlige = $derived(
+		bilder.filter((b) => {
+			if (kunRaw && !b.raw) return false;
+			if (!visAvviste && b.rating === -1) return false;
+			if (minRating > 0 && (b.rating < minRating || b.rating === -1)) return false;
+			if (flagModus === 'flagget' && !b.flag) return false;
+			if (flagModus === 'uflagget' && b.flag) return false;
+			return true;
+		})
+	);
 	const current = $derived(synlige[viewerIndex] ?? null);
+
+	// Holder viewer-indeksen i fanget når filteret endres
+	$effect(() => {
+		if (viewerIndex >= synlige.length) viewerIndex = Math.max(0, synlige.length - 1);
+	});
 
 	function lokalSti(b: { subfolder: string; file: string }): string | null {
 		if (!app.detalj || !app.dir) return null;
@@ -72,7 +89,28 @@
 		try {
 			if (app.detalj.onServer && erOnline()) {
 				bilderKilde = 'server';
-				bilder = await hentServerBilder();
+				const data = await invoke<Bilde[]>('hent_server_bilder', {
+					injectUrl: app.injectUrl,
+					year: app.detalj.year,
+					project: app.detalj.name
+				});
+				// Legg inn én og én med yielding mellom — grid-et tegner
+				// fortløpende i stedet for i én blokk etterpå
+				for (const b of data) {
+					bilder.push({
+						file: b.file,
+						subfolder: b.subfolder,
+						raw: b.raw,
+						rating: b.rating,
+						flag: b.flag,
+						tags: b.tags,
+						rotasjon: b.rotasjon ?? 0,
+						src: serverPreviewUrl(b),
+						kilde: 'server',
+						opplastet: true
+					});
+					await new Promise((r) => setTimeout(r, 0));
+				}
 			} else {
 				bilderKilde = 'lokal';
 				bilder = await hentLokaleBilder();
@@ -310,11 +348,11 @@
 		<p class="tom">Ingen bilder ennå.</p>
 	{:else}
 		<div class="row verktoy">
-			<Checkbox id="vis-raa" bind:checked={visRaa} />
-			<Label for="vis-raa">Vis råfiler (RAF)</Label>
+			<Filterbar bind:minRating bind:flagModus bind:visAvviste bind:kunRaw />
 			<span class="hint">
-				Stjerner = vurdering · ⛔ = avvis · 🚩 = plukket ·
-				{bilderKilde === 'lokal' ? 'lokale previews' : 'previews fra serveren'}
+				{synlige.length} av {bilder.length} vist ·
+				{bilderKilde === 'lokal' ? 'lokale previews' : 'previews fra serveren'} ·
+				klikk for storvisning
 			</span>
 		</div>
 		<ul class="galleri">
@@ -328,7 +366,12 @@
 					>
 						<span class="ramme">
 							{#if b.src}
-								<img src={b.src} alt={b.file} loading="lazy" />
+								<img
+									src={b.src}
+									alt={b.file}
+									loading={index < 12 ? 'eager' : 'lazy'}
+									fetchpriority={index < 12 ? 'high' : 'auto'}
+								/>
 							{:else}
 								<span class="ingen-preview">{b.file}</span>
 							{/if}

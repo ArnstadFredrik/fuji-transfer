@@ -35,13 +35,12 @@ fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Resp
         .map(|s| expand_dir(&s))
         .unwrap_or_default();
 
-    let ok_sti = |sti: &str| -> bool {
-        if sti.is_empty() {
+    let ok_sti = |sti: &PathBuf| -> bool {
+        if sti.as_os_str().is_empty() {
             return false;
         }
-        let p = PathBuf::from(sti);
         // Kun bilde/RAF-utvidelser, og kun inne i biblioteksroten
-        let navn = p
+        let navn = sti
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("")
@@ -50,7 +49,7 @@ fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Resp
             return false;
         }
         match BIBLIOTEK_ROOT.lock().ok().and_then(|g| g.clone()) {
-            Some(rot) => p.starts_with(&rot),
+            Some(rot) => sti.starts_with(&rot),
             None => false,
         }
     };
@@ -61,7 +60,7 @@ fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Resp
             .body(Vec::new())
             .unwrap();
     }
-    match fc::preview_bytes(std::path::Path::new(&sti)) {
+    match fc::preview_bytes(&sti) {
         Ok((data, mime)) => tauri::http::Response::builder()
             .header("Content-Type", mime)
             .header("Cache-Control", "private, max-age=3600")

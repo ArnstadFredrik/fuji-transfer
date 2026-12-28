@@ -12,7 +12,7 @@
 	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
 	import { Rating, RatingItem } from '@ui-sdk/svelte/rating';
 	import { app, addLog, erOnline, prosjektUrl, type Bilde } from '../appstate.svelte';
-	import Filterbar from './prosjekt/filterbar.svelte';
+	import { Filterbar } from '@arnstadfredrik/bilde-ui';
 
 	type GalleriBilde = {
 		file: string;

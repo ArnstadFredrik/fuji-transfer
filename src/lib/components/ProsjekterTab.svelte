@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ChevronDownIcon, SearchIcon, XIcon } from '@lucide/svelte';
 	import { Input } from '@ui-sdk/svelte/input';
-	import AarsGruppe from './ars-gruppe.svelte';
+	import { ArSGruppe as AarsGruppe } from '@arnstadfredrik/bilde-ui';
 	import { app, fmtSize, matcher, type ProjectInfo } from '../appstate.svelte';
 
 	let sok = $state('');

@@ -30,6 +30,7 @@
 		"@lucide/svelte": "^1.96.0",
 		"@tauri-apps/api": "^2.9.2",
 		"@ui-sdk/core": "^0.1.0-beta.26",
-		"@ui-sdk/svelte": "^0.1.0-beta.26"
+		"@ui-sdk/svelte": "^0.1.0-beta.26",
+		"@arnstadfredrik/bilde-ui": "^0.1.0"
 	}
 }

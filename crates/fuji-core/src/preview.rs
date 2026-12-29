@@ -438,10 +438,12 @@ mod tests {
 
     #[test]
     fn raf_velger_storste_jpeg_ikke_thumbnail() {
-        // Header + LITEN thumbnail-JPEG (som header-offsets peker på) +
-        // STOR preview-JPEG lenger ut — skanningen skal velge den store.
+        // Header med UGYLDIGE offset-felt (0) + LITEN thumbnail-JPEG +
+        // STOR JPEG lenger ut — fallback-skanningen skal velge den store.
         let mut raf = b"FUJIFILMCCD-RAW 0201FF3834393100014155582E313030".to_vec();
         raf.resize(2048, 0);
+        // Nullstill offset/lengde-feltene (84/88) for  tvinge fallback
+        raf[84..92].fill(0);
         let thumb = lag_jpeg(0xaa, 2000);
         raf.extend_from_slice(&thumb);
         raf.resize(200_000, 0xee);
@@ -453,6 +455,25 @@ mod tests {
         assert_eq!(jpg.len(), 120_000, "skal velge den STORE JPEG-en");
         assert_eq!(jpg[0], 0xff);
         assert_eq!(jpg[2], 0xbb);
+    }
+
+    #[test]
+    fn raf_header_offsets_vinner_pa_xt1() {
+        // Ekte X-T1-oppfrsel: offsets (84/88) peker p den STORE JPEG-en;
+        // JPEG-segmentdata inneholder FF D9-par som fikk skanningen til 
+        // kutte en 11.9 KB falsk blokk. Offsets skal vinne nr de er gyldige.
+        let mut raf = b"FUJIFILMCCD-RAW 0201FF119503X-T1".to_vec();
+        raf.resize(2048, 0);
+        let stor = lag_jpeg(0xcc, 90_000);
+        let off: usize = 148;
+        let lengde = stor.len();
+        raf[84..88].copy_from_slice(&(off as u32).to_be_bytes());
+        raf[88..92].copy_from_slice(&(lengde as u32).to_be_bytes());
+        raf.extend_from_slice(&stor);
+        let jpg = raf_jpeg_slice(&raf).expect("skal finne JPEG");
+        assert_eq!(jpg.len(), lengde, "offsets-feltet skal vinne");
+        assert_eq!(jpg[0], 0xff);
+        assert_eq!(jpg[2], 0xcc);
     }
 
     use crate::sidecar::oppdater_sidecar;

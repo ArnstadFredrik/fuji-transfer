@@ -1,14 +1,17 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use fuji_core::{self as fc, SyncConfig, SyncEvent};
 
-/// Én jobb om gangen (kamera-synk eller mappe-import)
+/// Antall kjørende jobber (flere importer kan gå samtidig)
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// libfuji tåler bare én tråd per kamera-tilkobling — én kamera-synk om gangen
+static KAMERA_SYNC: AtomicBool = AtomicBool::new(false);
 
 /// Biblioteksroten — brukes av preview-protokollen for å tillate
 /// kun filer i biblioteket. Oppdateres av list- og sync-kommandoene.

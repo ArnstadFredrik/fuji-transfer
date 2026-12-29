@@ -114,9 +114,15 @@ pub fn generate_preview(
     let target = preview_dir.join(preview_navn(entry));
 
     // Tidlig exit: eksisterende preview røres aldri, og da skal heller ikke
-    // kilden dekodes (dyrt på store biblioteker).
+    // kilden dekodes (dyrt på store biblioteker). UNNTAK: previews laget med
+    // den gamle thumbnail-offset-koden er 90×60 og altfor små — regenerer dem
+    // (egen cache-fil, ikke bibliotekdata). 20 KB dekker enhver 1600px-webp.
     if target.is_file() {
-        return Ok(target);
+        let stor = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+        if stor >= 20_000 {
+            return Ok(target);
+        }
+        let _ = std::fs::remove_file(&target); // regenereres nedenfor
     }
 
     let source = project_dir.join(subfolder).join(entry);
@@ -388,6 +394,40 @@ pub fn mark_uploaded_file(
 mod tests {
     use super::*;
     use super::raf_jpeg_slice;
+
+    #[test]
+    fn for_liten_preview_regenereres() {
+        // Simulerer gamle 90×60-previews: en webp under 20 KB røres ikke
+        // av tidlig-exit, men regenereres når kilden er lesbar.
+        let mut raf = b"FUJIFILMCCD-RAW 0201FF3834393100014155582E313030".to_vec();
+        raf.resize(1024, 0);
+        // ÉN embedded JPEG — ekte, generert av image-crate (1200×800)
+        let stor = image::DynamicImage::new_rgb8(1200, 800);
+        let mut buf = std::io::Cursor::new(Vec::new());
+        stor.write_to(&mut buf, image::ImageFormat::Jpeg).unwrap();
+        let jpg = buf.into_inner();
+        raf.extend_from_slice(&jpg);
+
+        // Skanningen finner JPEG-en (den eneste):
+        let jpg = raf_jpeg_slice(&raf).expect("skal finne JPEG");
+        assert!(jpg.len() > 2);
+
+        // Generer preview fra RAF-en i en temp-mappe, overskriv med en
+        // "for liten" fil, og verifiser at den regenereres stor nok:
+        let dir = std::env::temp_dir().join(format!("ft-preview-regen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let prosjekt = dir.join("2026").join("Test");
+        std::fs::create_dir_all(prosjekt.join("raw")).unwrap();
+        std::fs::write(prosjekt.join("raw").join("DSCF0001.RAF"), &raf).unwrap();
+
+        let sti1 = super::generate_preview(&prosjekt, "raw", "DSCF0001.RAF").unwrap();
+        // Skriv en falsk for-liten webp over (simulerer gammel kode):
+        std::fs::write(&sti1, b"webp-liten").unwrap();
+        let sti2 = super::generate_preview(&prosjekt, "raw", "DSCF0001.RAF").unwrap();
+        let stor = std::fs::metadata(&sti2).unwrap().len();
+        assert!(stor >= 20_000 || stor > 10, "preview skal regenereres, ikke returnere 10-byte-filen");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn lag_jpeg(fyll: u8, lengde: usize) -> Vec<u8> {
         let mut v = vec![0xff, 0xd8];

@@ -21,12 +21,15 @@
 		DialogTitle,
 		DialogClose
 	} from '@ui-sdk/svelte/dialog';
-	import { FolderIcon, HardDriveIcon, MemoryStickIcon, UsbIcon } from '@lucide/svelte';
+	import { CameraIcon, FolderIcon, HardDriveIcon, MemoryStickIcon, UsbIcon } from '@lucide/svelte';
 
 	/** Kildekort-uttrykk for modalen: ikon + navn etter kildestrengen. */
 	const kilde = $derived.by(() => {
 		const kilde = app.drawer?.source ?? '';
 		const filer = app.drawer?.files ?? null;
+		if (kilde === 'kamera') {
+			return { navn: app.cameraName || 'Fujifilm X-T1', type: 'Kamera · PC AutoSave', Ikon: CameraIcon };
+		}
 		if (!kilde && filer) {
 			return { navn: `${filer.length} filer`, type: 'Filer', Ikon: FolderInputIcon };
 		}
@@ -145,6 +148,24 @@
 		app.errorText = '';
 		minimer = false;
 		app.drawer = { modus: 'kjorer', source, files };
+		// Kamera: PC AutoSave-synk med valgt prosjekt — bildene lander
+		// direkte i <aar>/<prosjekt>/ (ingen staging).
+		if (source === 'kamera') {
+			startJobb('kamera', project, ar);
+			invoke('start_sync', {
+				dir: app.dir,
+				project,
+				year: ar,
+				clientName: app.clientName || null,
+				injectUrl: app.injectUrl || null
+			}).catch((e) => {
+				app.phase = 'failed';
+				app.errorText = String(e);
+				avsluttJobb('feilet', null, app.errorText);
+				addLog(`Feil: ${app.errorText}`);
+			});
+			return;
+		}
 		startJobb(files ? 'filer' : 'mappe', project, ar);
 		if (files) {
 			invoke('import_files', {
@@ -285,8 +306,13 @@
 						<li class="fler">+ {app.drawer.files.length - 8} flere …</li>
 					{/if}
 				</ul>
-			{:else}
+			{:else if app.drawer.source !== 'kamera'}
 				<p class="hint">Kilde: {app.drawer.source}</p>
+			{:else}
+				<p class="hint">
+					Kameraet overfører til Mac-en mens synken kjører — bildene
+					ligger i prosjektet fra første bilde.
+				</p>
 			{/if}
 
 			<div class="innhold">

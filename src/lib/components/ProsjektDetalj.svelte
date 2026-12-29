@@ -184,11 +184,10 @@
 		};
 	}
 
-	/** src settes kun for kort i vinduet, og (lokale) bare når previewen
-	 * er klar — da animeres bildet inn. De første 12 er eager. */
+	/** src settes kun for kort i vinduet (IntersectionObserver) —
+	 * preview-protokollen genererer on-demand, som storvisningen. */
 	function visSrc(b: GalleriBilde, index: number): string | null {
 		if (index >= 12 && !iVindu.has(nokkel(b))) return null;
-		if (b.kilde === 'lokal' && !previewKlar.has(nokkel(b))) return null;
 		return b.src;
 	}
 

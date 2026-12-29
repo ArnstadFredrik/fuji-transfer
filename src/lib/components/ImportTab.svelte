@@ -52,31 +52,6 @@
 		app.drawer = { modus: 'klar', source, files };
 	}
 
-	async function startCamera() {
-		app.errorText = '';
-		app.phase = 'waiting';
-		app.currentFiles = [];
-		app.statusText = 'Venter på kameraet …';
-		app.drawer = { modus: 'kjorer', source: 'kamera', files: null };
-		startJobb('kamera', app.project || 'Staging', null);
-		try {
-			// Prosjektet velges i draweren når filene er på Mac-en
-			await invoke('start_sync', {
-				dir: app.dir,
-				project: null,
-				year: app.yearText.trim() ? Number(app.yearText.trim()) : null,
-				clientName: app.clientName || null,
-				injectUrl: app.injectUrl || null
-			});
-		} catch (e) {
-			app.phase = 'failed';
-			app.errorText = String(e);
-			app.drawer = null;
-			avsluttJobb('feilet', null, app.errorText);
-			addLog(`Feil: ${app.errorText}`);
-		}
-	}
-
 	async function cancel() {
 		await invoke('cancel_sync');
 		addLog('Avbryter …');
@@ -122,14 +97,19 @@
 				<button
 					type="button"
 					class="kildekort"
-					onclick={startCamera}
+					onclick={() => aapneDrawer('kamera', null)}
 					disabled={!app.dir}
 					aria-label="Synkroniser fra kamera"
 				>
 					<span
 						class="sync-indikator"
 						data-paa={erIGang() && app.drawer?.source === 'kamera' ? '' : undefined}
-						title={erIGang() && app.drawer?.source === 'kamera' ? 'Synkronisering på' : 'Synkronisering av'}
+						data-lytter={!erIGang() && app.dir ? '' : undefined}
+						title={erIGang() && app.drawer?.source === 'kamera'
+							? 'Synkronisering på'
+							: app.dir
+								? 'Lytter etter kamera (PC AutoSave)'
+								: 'Velg biblioteksrot for å aktivere'}
 					></span>
 					<span class="kort-ikon"><CameraIcon aria-hidden="true" /></span>
 					<span class="kort-navn">{app.cameraName || 'Fujifilm X-T1'}</span>
@@ -165,25 +145,6 @@
 			<p data-slot="hint">Minnekort, USB-kamera eller mapper fra Mac-en</p>
 		{/if}
 	</Dropzone>
-
-	<!-- Kamera -->
-	<section class="kort">
-		<p class="status {app.phase === 'failed' ? 'feil' : ''}">{app.statusText}</p>
-		<div class="row">
-			{#if erIGang()}
-				<Button data-variant="destructive" onclick={cancel}>Avbryt</Button>
-			{/if}
-			<span data-slot="hint">{app.cameraName || 'Fujifilm X-T1'} · PC AutoSave</span>
-			{#if !erOnline()}
-				<span data-slot="hint">offline — lagres bare lokalt</span>
-			{:else}
-				<span data-slot="hint" class="online">online</span>
-			{/if}
-		</div>
-		{#if app.errorText}
-			<p class="feiltekst">{app.errorText}</p>
-		{/if}
-	</section>
 
 </div>
 
@@ -266,30 +227,6 @@
 		margin: 0.15rem 0;
 	}
 
-	.kort {
-		padding: 1rem 0.25rem;
-	}
-
-	.status {
-		margin: 0 0 0.6rem;
-		font-weight: 500;
-	}
-
-	.status.feil {
-		color: var(--ui-destructive);
-	}
-
-	.feiltekst {
-		margin: 0.6rem 0 0;
-		color: var(--ui-destructive);
-		font-size: 0.9rem;
-	}
-
-	.online {
-		color: var(--ui-primary);
-		font-weight: 600;
-	}
-
 .sync-indikator {
 		position: absolute;
 		inset-block-start: 0.45rem;
@@ -305,6 +242,22 @@
 		background: var(--ui-primary);
 		opacity: 1;
 		animation: sync-puls 1.4s ease-in-out infinite;
+	}
+
+	.sync-indikator[data-lytter] {
+		background: var(--ui-muted-foreground);
+		opacity: 0.9;
+		animation: sync-puls-dempet 2.4s ease-in-out infinite;
+	}
+
+	@keyframes sync-puls-dempet {
+		0%,
+		100% {
+			box-shadow: 0 0 0 0 color-mix(in srgb, var(--ui-muted-foreground) 30%, transparent);
+		}
+		50% {
+			box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--ui-muted-foreground) 30%, transparent);
+		}
 	}
 
 	@keyframes sync-puls {

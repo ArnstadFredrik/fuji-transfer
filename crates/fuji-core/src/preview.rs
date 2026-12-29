@@ -19,10 +19,44 @@ pub const PREVIEW_MAX_EDGE: u32 = 1600;
 /// Webp-kvalitet (0-100) for previews.
 pub const PREVIEW_QUALITY: f32 = 82.0;
 
-/// Finn den innebygde JPEG-en i en RAF: offset/lengde i headeren
-/// (big-endian u32 på 84/88), med SOI-sanity.
+/// Finn den STØRSTE innebygde JPEG-en i en RAF. Header-offsets (84/88)
+/// peker ofte på den LILLE thumbnailen (90×60 på X-T1) — den store
+/// preview-JPEG-en finnes lenger ut i filen. Skan etter SOI-markører
+/// (FF D8) og velg den lengste SOI→EOI-blokken; header-offset brukes
+/// bare som et alternativ hvis skanningen finner ingenting.
 pub fn raf_jpeg_slice(bytes: &[u8]) -> Option<&[u8]> {
-    if bytes.len() < 92 || !bytes.starts_with(b"FUJIFILMCCD-RAW ") {
+    if !bytes.starts_with(b"FUJIFILMCCD-RAW ") {
+        return None;
+    }
+    let mut beste: Option<(usize, usize)> = None; // (start, lengde)
+    let mut pos = 0usize;
+    while pos + 1 < bytes.len() {
+        if bytes[pos] == 0xff && bytes[pos + 1] == 0xd8 {
+            // Finn nærmeste EOI (FF D9) — JPEG-er inneholder ikke rå FF D9
+            // i mellomrommet (markører er alltid fulgt av en byte).
+            if let Some(slutt) = bytes[pos + 2..]
+                .windows(2)
+                .position(|w| w == [0xff, 0xd9])
+            {
+                let lengde = slutt + 4; // inkl. SOI (2) + EOI (2)
+                if beste.map(|(_, l)| lengde > l).unwrap_or(true) {
+                    beste = Some((pos, lengde));
+                }
+                pos += lengde; // hopp forbi denne blokken
+            } else {
+                pos += 1;
+            }
+        } else {
+            pos += 1;
+        }
+    }
+    if let Some((start, lengde)) = beste {
+        if lengde > 4 {
+            return Some(&bytes[start..start + lengde]);
+        }
+    }
+    // Fallback: header-offsets (84/88) som før
+    if bytes.len() < 92 {
         return None;
     }
     let be = |o: usize| -> u32 {

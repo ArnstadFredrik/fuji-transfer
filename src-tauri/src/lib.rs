@@ -8,11 +8,43 @@ use tauri::{AppHandle, Emitter};
 use fuji_core::{self as fc, SyncConfig, SyncEvent};
 
 /// Én jobb om gangen (kamera-synk eller mappe-import)
-static RUNNING: AtomicBool = AtomicBool::new(false);
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
 /// Biblioteksroten — brukes av preview-protokollen for å tillate
 /// kun filer i biblioteket. Oppdateres av list- og sync-kommandoene.
 static BIBLIOTEK_ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+
+/// Innstillingsfil: `~/.fuji-transfer/innstillinger.json` — Rust-lesbar
+/// (LaunchAgent/headless kan lese den uten GUI) og levekstid uavhengig av
+/// webview-profilen. Erstatter localStorage.
+const INNSTILLINGER_FIL: &str = ".fuji-transfer/innstillinger.json";
+
+fn innstillinger_sti() -> PathBuf {
+    hjem().join(INNSTILLINGER_FIL)
+}
+
+fn les_innstillingsfil() -> serde_json::Value {
+    std::fs::read_to_string(innstillinger_sti())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(serde_json::json!({}))
+}
+
+#[tauri::command]
+fn les_innstillinger() -> serde_json::Value {
+    les_innstillingsfil()
+}
+
+#[tauri::command]
+fn skriv_innstillinger(data: serde_json::Value) -> Result<(), String> {
+    let sti = innstillinger_sti();
+    if let Some(parent) = sti.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tekst = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
+    std::fs::write(sti, tekst).map_err(|e| e.to_string())
+}
 
 fn husk_biblioteksrot(dir: &str) {
     let rot = expand_dir(dir);
@@ -376,9 +408,11 @@ fn expand_dir(dir: &str) -> PathBuf {
 }
 
 fn begin_job() -> Result<(), String> {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        return Err("En jobb kjører allerede".into());
-    }
+    // Flere importer kan kjøre samtidig (kilder og mål er separate jobber).
+    // RUNNING er nå en TELLER (kan ikke blokkere) — sync_running rapporterer
+    // "noe kjører", ikke "neste er blokkert". Kameraet har egen lås (libfuji
+    // tåler bare én tråd per kamera-tilkobling).
+    RUNNING.fetch_add(1, Ordering::SeqCst);
     Ok(())
 }
 
@@ -387,7 +421,7 @@ fn finish_job(
     project: &str,
     res: Result<(usize, usize, usize, usize), fc::Error>,
 ) {
-    RUNNING.store(false, Ordering::SeqCst);
+    RUNNING.fetch_sub(1, Ordering::SeqCst);
     match res {
         Ok((placed, skipped, uploaded, failed)) => {
             let _ = app.emit(
@@ -420,6 +454,10 @@ fn start_sync(
     client_name: Option<String>,
     inject_url: Option<String>,
 ) -> Result<(), String> {
+    // libfuji tåler bare én tråd per kamera-tilkobling — én kamera-synk om gangen
+    if KAMERA_SYNC.swap(true, Ordering::SeqCst) {
+        return Err("Kameraet synkroniserer allerede".into());
+    }
     begin_job()?;
 
     let cfg = SyncConfig {
@@ -435,6 +473,7 @@ fn start_sync(
     let handle = app.clone();
     std::thread::spawn(move || {
         let res = fc::run_camera_sync(&cfg, &|ev| map_event(ev, &handle));
+        KAMERA_SYNC.store(false, Ordering::SeqCst);
         finish_job(&handle, &cfg.project.clone().unwrap_or_default(), res);
     });
     Ok(())
@@ -523,7 +562,7 @@ fn push_all_pending(app: AppHandle, dir: String, inject_url: String) -> Result<(
     let handle = app.clone();
     std::thread::spawn(move || {
         let res = fc::push_all_pending(&library_root, &inject_url, &|ev| map_event(ev, &handle));
-        RUNNING.store(false, Ordering::SeqCst);
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
         match res {
             Ok((pushed, failed)) => {
                 let _ = handle.emit(
@@ -643,7 +682,7 @@ fn oppdater_lokal_meta(
     if !canonical.starts_with(&root) {
         return Err("Filen er utenfor biblioteksroten".into());
     }
-    fc::oppdater_sidecar(&canonical, &fc::BildeMeta { rating, flag, tags })
+    fc::oppdater_sidecar(&canonical, &fc::BildeMeta { rating, flag, tags: tags.clone() })
         .map_err(|e| e.to_string())?;
     // .rrdata ved siden av — slik at rating/flagg registreres i RapidRAW
     // (RapidRAW leser sitt eget JSON-format, XMP er ikke alltid nok).
@@ -1007,10 +1046,8 @@ pub fn sett_bakgrunnsjobb(dir: &Path, inject_url: &str) -> Result<(), String> {
          LAS=\"$HOME/.fuji-transfer/push-all.lock\"\n\
          mkdir \"$LAS\" 2>/dev/null || exit 0\n\
          trap 'rmdir \"$LAS\" 2>/dev/null' EXIT\n\
-         exec '{bin}' --push-all '{dir}' '{url}'\n",
+         exec '{bin}' --push-all\n",
         bin = bin.to_string_lossy(),
-        dir = dir.to_string_lossy(),
-        url = inject_url.replace('\'', ""),
     );
     std::fs::write(&skript, skript_innhold).map_err(|e| e.to_string())?;
     #[cfg(unix)]
@@ -1084,11 +1121,31 @@ fn bakgrunnsjobb_aktiv() -> bool {
 /// Håndter `--push-all` (bakgrunnsjobben): push alle uopplastede filer og
 /// returner true hvis programmet skal avslutte uten å starte GUI-et.
 fn handter_push_all_args(args: &[String]) -> bool {
-    if args.len() < 4 || args[1] != "--push-all" {
+    if args.len() < 2 || args[1] != "--push-all" {
         return false;
     }
-    let dir = expand_dir(&args[2]);
-    let url = args[3].clone();
+    // Uten argumenter: les biblioteksrot og server-URL fra innstillingsfilen
+    // — skriptet er da statisk og verdiene er alltid ferske.
+    let (dir, url) = if args.len() >= 4 {
+        (expand_dir(&args[2]), args[3].clone())
+    } else {
+        let i = les_innstillingsfil();
+        let dir = i
+            .get("dir")
+            .and_then(|v| v.as_str())
+            .map(expand_dir)
+            .unwrap_or_default();
+        let url = i
+            .get("injectUrl")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if dir.as_os_str().is_empty() || url.is_empty() {
+            eprintln!("push-all: mangler biblioteksrot eller server-URL i innstillinger.json");
+            std::process::exit(1);
+        }
+        (dir, url)
+    };
     let res = fc::push_all_pending(&dir, &url, &|ev| {
         let tekst = match &ev {
             fc::SyncEvent::Uploaded { file, .. } => Some(format!("pushet {file}")),
@@ -1193,7 +1250,9 @@ pub fn run() {
             sett_bakgrunnsjobb_cmd,
             bakgrunnsjobb_aktiv,
             hent_jobbko,
-            default_dir
+            default_dir,
+            les_innstillinger,
+            skriv_innstillinger
         ])
         .register_asynchronous_uri_scheme_protocol("preview", |_ctx, request, responder| {
             // Asynkron variant: server-henting (ureq) og RAF-lesing

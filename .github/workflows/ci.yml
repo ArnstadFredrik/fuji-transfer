@@ -33,6 +33,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          # Skriver .npmrc med @arnstadfredrik→npm.pkg.github.com og
+          # NODE_AUTH_TOKEN — npm leser IKKE env-en alene (ENEEDAUTH/404
+          # mot registry.npmjs.com uten dette).
+          registry-url: https://npm.pkg.github.com
+          scope: '@arnstadfredrik'
 
       - name: Bygg frontend
         run: |
@@ -46,7 +51,7 @@ jobs:
           # ellers workflow-ens GITHUB_TOKEN — da må fuji-transfer-repoet
           # være lagt til under pakken sin «Actions access» i GitHub
           # (bilde-inject-pakken er privat og bruker-eid).
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN || secrets.GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Bygg fujicli (protokollklient)
         run: cargo build --locked -p fujicli

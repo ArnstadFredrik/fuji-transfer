@@ -644,6 +644,11 @@ fn oppdater_lokal_meta(
         return Err("Filen er utenfor biblioteksroten".into());
     }
     fc::oppdater_sidecar(&canonical, &fc::BildeMeta { rating, flag, tags })
+        .map_err(|e| e.to_string())?;
+    // .rrdata ved siden av — slik at rating/flagg registreres i RapidRAW
+    // (RapidRAW leser sitt eget JSON-format, XMP er ikke alltid nok).
+    fc::skriv_rrdata(&canonical, &fc::BildeMeta { rating, flag, tags })
+        .map(|_| ())
         .map_err(|e| e.to_string())
 }
 

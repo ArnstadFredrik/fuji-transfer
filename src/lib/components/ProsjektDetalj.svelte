@@ -746,4 +746,11 @@
 			transform: rotate(360deg);
 		}
 	}
+	/* Dialog-bredde for storvisningen (pakken eier rad/bilde/panel-CSS,
+	   men DialogContent-bredden er appens): samme mål som bilde-inject. */
+	:global([data-slot='dialog-content'].storvisning) {
+		max-width: min(94rem, 96vw);
+		width: 94rem;
+		max-height: 92vh;
+	}
 </style>

@@ -572,11 +572,18 @@ fn push_all_pending(app: AppHandle, dir: String, inject_url: String) -> Result<(
                     "sync-finished",
                     serde_json::json!({ "placed": 0, "skipped": 0, "uploaded": pushed, "failed": failed }),
                 );
+                // Dedikert event for auto-push-jobben — deterministisk
+                // kobling (globale sync-finished-events fra andre jobber
+                // avsluttet ellers feil jobb).
+                let _ = handle.emit(
+                    "auto-push-finished",
+                    serde_json::json!({ "pushed": pushed, "failed": failed }),
+                );
             }
             Err(e) => {
                 let _ = handle.emit(
-                    "sync-failed",
-                    serde_json::json!({ "cancelled": false, "error": e.to_string() }),
+                    "auto-push-finished",
+                    serde_json::json!({ "pushed": 0, "failed": 0, "error": e.to_string() }),
                 );
             }
         }
@@ -814,6 +821,14 @@ async fn hent_server_bilder(
             if linje.trim().is_empty() {
                 continue;
             }
+            if !linje.trim_start().starts_with('{') {
+                // HTML-feilside (gateway-pålogging? appens 404?) — si det
+                // som det er, i stedet for serde-json-murmur.
+                let forst = linje.trim_start().chars().take(80).collect::<String>();
+                return Err(format!(
+                    "serveren svarte ikke med bildeliste (fikk HTML? {forst}…)"
+                ));
+            }
             let v: serde_json::Value =
                 serde_json::from_str(&linje).map_err(|e| format!("ugyldig respons: {e}"))?;
             if v.get("ferdig").is_some() {
@@ -832,11 +847,13 @@ async fn hent_server_bilder(
 
 fn uri_sikker(navn: &str) -> String {
     // Behold trygge tegn (inkl. æøå — SvelteKit tåler rå UTF-8 i stien),
-    // prosent-kod resten byte for byte.
+    // prosent-kod resten byte for byte. MELLOMROM må kodes (%20): en URL
+    // med rå space gir HTML-svar (gateway/feilside) og NDJSON-parsen
+    // krasjet med "expected value at line 1 column 1".
     navn.chars()
         .map(|c| {
             let s = c.to_string();
-            if c.is_ascii_alphanumeric() || " ._-æøåÆØÅ".contains(c) {
+            if c.is_ascii_alphanumeric() || "_-æøåÆØÅ".contains(c) {
                 s
             } else {
                 s.bytes().map(|b| format!("%{b:02X}")).collect::<String>()

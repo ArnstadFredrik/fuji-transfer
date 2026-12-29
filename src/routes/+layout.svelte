@@ -3,7 +3,8 @@
 	import HovedMeny from '#lib/components/nav/hoved-meny.svelte';
 	import { Toast, ToastStabel } from '@arnstadfredrik/bilde-ui';
 	import ImportDrawer from '#lib/components/import-drawer.svelte';
-	import { app } from '#lib/appstate.svelte';
+	import { invoke } from '@tauri-apps/api/core';
+	import { app, addLog, erIGang, erOnline } from '#lib/appstate.svelte';
 	import '@ui-sdk/core/web.css';
 	import '@arnstadfredrik/bilde-ui/tema.css';
 	import '../app.css';
@@ -29,6 +30,26 @@ $effect(() => {
 		}
 		sett.set(j.id, status);
 	}
+});
+
+// Automatisk fortsettelse av opplasting: state.json er arbeidslisten
+// (uploaded-map per prosjekt) — push_all_pending leser den og laster opp
+// alt som mangler, for ALLE lokale prosjekter. Kjøres ved appstart og
+// hvert 2. minutt når serveren er konfigurert og ingen manuell jobb går.
+let forrigeAutoPush = 0;
+$effect(() => {
+	// Reager på online/offline-skifter
+	const online = erOnline();
+	const igang = erIGang();
+	if (!online || igang) return;
+	const naa = Date.now();
+	if (naa - forrigeAutoPush < 120_000) return;
+	forrigeAutoPush = naa;
+	invoke('push_all_pending', { dir: app.dir, injectUrl: app.injectUrl })
+		.then(() => addLog('Auto-opplasting: uopplastede filer synkronisert.'))
+		.catch((e) => {
+			// «jobb allerede i gang» er ufarlig — stille
+		});
 });
 </script>
 

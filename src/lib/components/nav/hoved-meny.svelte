@@ -20,10 +20,14 @@
 			j.status === 'kjoerer' ? 'kjoerer' : j.status === 'feilet' ? 'feil' : 'ferdig';
 		const detalj =
 			j.status === 'kjoerer'
-				? 'Kjører …'
+				? j.kilde === 'previews'
+					? 'Genererer previews …'
+					: 'Laster opp …'
 				: j.status === 'feilet'
 					? `Feilet${j.tekst ? ` — ${j.tekst}` : ''}`
-					: `${j.uploaded} opplastet · ${j.skipped} hoppet over${j.failed > 0 ? ` · ${j.failed} feilet` : ''}`;
+					: j.kilde === 'previews'
+						? `${j.uploaded} previews`
+						: `${j.uploaded} opplastet · ${j.skipped} hoppet over${j.failed > 0 ? ` · ${j.failed} feilet` : ''}`;
 		return { id: String(j.id), tittel: j.prosjekt || 'Staging', detalj, status };
 	}
 

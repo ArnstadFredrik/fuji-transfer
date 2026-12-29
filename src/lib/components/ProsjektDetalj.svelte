@@ -161,11 +161,11 @@
 			onFerdig: kanal
 		})
 			.then((antall) => {
-				avsluttJobb('ferdig', { placed: 0, skipped: 0, uploaded: antall, failed: 0 });
+				avsluttJobb('ferdig', { placed: 0, skipped: 0, uploaded: antall, failed: 0 }, undefined, jobbId);
 				addLog(`Previews generert for ${app.detalj?.name}: ${antall} bilder.`);
 			})
 			.catch((e) => {
-				avsluttJobb('feilet', null, `Preview-generering: ${e}`);
+				avsluttJobb('feilet', null, `Preview-generering: ${e}`, jobbId);
 				addLog(`Preview-generering feilet: ${e}`);
 			});
 		void ferdige;

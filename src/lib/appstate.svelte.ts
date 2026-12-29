@@ -114,10 +114,11 @@ export function lasterOppNaa(): { gjenstaar: number; prosent: number } | null {
 export function avsluttJobb(
 	status: Jobb['status'],
 	stat: { placed: number; skipped: number; uploaded: number; failed: number } | null,
-	tekst?: string
+	tekst?: string,
+	id = app.aktivJobbId
 ): void {
 	app.jobber = app.jobber.map((j) =>
-		j.id === app.aktivJobbId
+		j.id === id
 			? {
 					...j,
 					status,

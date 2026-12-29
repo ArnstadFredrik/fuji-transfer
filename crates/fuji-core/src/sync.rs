@@ -649,8 +649,13 @@ pub fn list_local_projects(library_root: &Path) -> Vec<ProjectInfo> {
             for sub in ["raw", "bilde"] {
                 if let Ok(rd) = std::fs::read_dir(project_dir.join(sub)) {
                     for f in rd.flatten() {
+                        let navn = f.file_name().to_string_lossy().to_string();
+                        // Sidecarer (.xmp/.rrdata) er ikke bilder — de skal
+                        // ikke i fil-/bytes-tellingen (806 vs 798-feilen).
+                        let er_sidecar = navn.to_lowercase().ends_with(".xmp")
+                            || navn.to_lowercase().ends_with(".rrdata");
                         if let Ok(md) = f.metadata() {
-                            if md.is_file() && !f.file_name().to_string_lossy().starts_with('.') {
+                            if md.is_file() && !navn.starts_with('.') && !er_sidecar {
                                 files += 1;
                                 bytes += md.len();
                             }

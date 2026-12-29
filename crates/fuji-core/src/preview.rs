@@ -387,6 +387,34 @@ pub fn mark_uploaded_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::raf_jpeg_slice;
+
+    fn lag_jpeg(fyll: u8, lengde: usize) -> Vec<u8> {
+        let mut v = vec![0xff, 0xd8];
+        v.extend(std::iter::repeat(fyll).take(lengde - 4));
+        v.extend([0xff, 0xd9]);
+        v
+    }
+
+    #[test]
+    fn raf_velger_storste_jpeg_ikke_thumbnail() {
+        // Header + LITEN thumbnail-JPEG (som header-offsets peker på) +
+        // STOR preview-JPEG lenger ut — skanningen skal velge den store.
+        let mut raf = b"FUJIFILMCCD-RAW 0201FF3834393100014155582E313030".to_vec();
+        raf.resize(2048, 0);
+        let thumb = lag_jpeg(0xaa, 2000);
+        raf.extend_from_slice(&thumb);
+        raf.resize(200_000, 0xee);
+        let stor = lag_jpeg(0xbb, 120_000);
+        raf.extend_from_slice(&stor);
+        raf.extend_from_slice(&[0xff, 0xd9]);
+
+        let jpg = raf_jpeg_slice(&raf).expect("skal finne JPEG");
+        assert_eq!(jpg.len(), 120_000, "skal velge den STORE JPEG-en");
+        assert_eq!(jpg[0], 0xff);
+        assert_eq!(jpg[2], 0xbb);
+    }
+
     use crate::sidecar::oppdater_sidecar;
 
     /// Minimal syntetisk RAF med innbygd JPEG (samme layout som i ar.rs).

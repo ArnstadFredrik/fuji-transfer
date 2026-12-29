@@ -47,8 +47,6 @@
 	let feiltekst = $state('');
 	/** Preview-filer med ferdig webp i .preview/ — animeres inn etterhvert. */
 	let previewKlar = $state<Set<string>>(new Set());
-	/** Kort i (eller nær) viewporten — bare disse laster preview. */
-	let iVindu = $state<Set<string>>(new Set());
 	// Filterbar (kopiert fra bilde-inject)
 	let minRating = $state(0);
 	let flagModus = $state<'alle' | 'flagget' | 'uflagget'>('alle');
@@ -163,31 +161,9 @@
 		return `${b.subfolder}/${b.file}`;
 	}
 
-	/** IntersectionObserver: bare kort i vinduet (+ ~2 rader margin) lastes;
-	 * når kortet glir langt ut av vinduet avbrytes innlastingen (src null). */
-	function vinduAksjon(node: HTMLElement, nok: string) {
-		const io = new IntersectionObserver(
-			(entries) => {
-				for (const e of entries) {
-					if (e.isIntersecting) iVindu.add(nok);
-					else iVindu.delete(nok);
-				}
-			},
-			{ rootMargin: '75% 0px 75% 0px' }
-		);
-		io.observe(node);
-		return {
-			destroy() {
-				io.disconnect();
-				iVindu.delete(nok);
-			}
-		};
-	}
-
-	/** src settes kun for kort i vinduet (IntersectionObserver) —
-	 * preview-protokollen genererer on-demand, som storvisningen. */
-	function visSrc(b: GalleriBilde, index: number): string | null {
-		if (index >= 12 && !iVindu.has(nokkel(b))) return null;
+	/** Nettleseren lazy-loader (som web-appen): preview-protokollen
+	 * genererer on-demand når img-en nærmer seg viewporten. */
+	function visSrc(b: GalleriBilde): string | null {
 		return b.src;
 	}
 
@@ -577,10 +553,10 @@
 		</div>
 		<BildeGrid>
 			{#each synlige as b, index (b.subfolder + '/' + b.file)}
-				<div class="kort-celle" use:vinduAksjon={nokkel(b)}>
+				<div class="kort-celle">
 					<BildeKort
 						filnavn={b.file}
-						src={visSrc(b, index)}
+						src={visSrc(b)}
 						avvist={b.rating === -1}
 						valgt={b.flag}
 						eager={index < 12}

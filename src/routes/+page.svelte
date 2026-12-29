@@ -209,31 +209,48 @@
 		};
 	});
 
-	// Init + persistens + periodisk oppdatering av prosjektliste
+	// Init + persistens + periodisk oppdatering av prosjektliste.
+	// Innstillingene bor naa i ~/.fuji-transfer/innstillinger.json (Rust-lesbar:
+	// LaunchAgenten leser biblioteksrot/server-URL direkte, ingen innbakt kopi).
 	$effect(() => {
-		app.dir = localStorage.getItem('ft-dir') ?? '';
-		app.injectUrl = localStorage.getItem('ft-inject-url') ?? '';
-		app.project =
-			localStorage.getItem('ft-project') ?? `X-T1 ${new Date().toISOString().slice(0, 10)}`;
-		app.clientName = localStorage.getItem('ft-client-name') ?? app.clientName;
-		app.yearText = localStorage.getItem('ft-year') ?? '';
-		invoke<string>('default_dir').then((d) => {
-			if (!app.dir) app.dir = d;
+		invoke<{
+			dir?: string;
+			injectUrl?: string;
+			prosjekt?: string;
+			clientName?: string;
+			yearText?: string;
+		}>('les_innstillinger').then((i) => {
+			app.dir = i.dir ?? '';
+			app.injectUrl = i.injectUrl ?? '';
+			app.project = i.prosjekt ?? `X-T1 ${new Date().toISOString().slice(0, 10)}`;
+			app.clientName = i.clientName ?? app.clientName;
+			app.yearText = i.yearText ?? '';
+			if (!app.dir) {
+				invoke<string>('default_dir').then((d) => {
+					if (!app.dir) app.dir = d;
+				});
+			}
+			refreshAll();
 		});
-		refreshAll();
-		const save = () => {
-			localStorage.setItem('ft-dir', app.dir);
-			localStorage.setItem('ft-inject-url', app.injectUrl);
-			localStorage.setItem('ft-project', app.project);
-			localStorage.setItem('ft-client-name', app.clientName);
-			localStorage.setItem('ft-year', app.yearText);
-		};
-		const saveId = setInterval(save, 2000);
 		const refreshId = setInterval(refreshProjects, 60_000);
 		return () => {
-			clearInterval(saveId);
 			clearInterval(refreshId);
 		};
+	});
+
+	// Lagre innstillingene (debounced) naar de endres
+	$effect(() => {
+		const verdier = {
+			dir: app.dir,
+			injectUrl: app.injectUrl,
+			prosjekt: app.project,
+			clientName: app.clientName,
+			yearText: app.yearText
+		};
+		const t = setTimeout(() => {
+			void invoke('skriv_innstillinger', { data: verdier });
+		}, 800);
+		return () => clearTimeout(t);
 	});
 </script>
 

@@ -14,6 +14,37 @@
 		type ServerProject
 	} from '../appstate.svelte';
 	import { Drawer, FremdriftRad, StatusIkon } from '@arnstadfredrik/bilde-ui';
+	import {
+		Dialog,
+		DialogBackdrop,
+		DialogContent,
+		DialogTitle,
+		DialogClose
+	} from '@ui-sdk/svelte/dialog';
+	import { FolderIcon, HardDriveIcon, MemoryStickIcon, UsbIcon } from '@lucide/svelte';
+
+	/** Kildekort-uttrykk for modalen: ikon + navn etter kildestrengen. */
+	const kilde = $derived.by(() => {
+		const kilde = app.drawer?.source ?? '';
+		const filer = app.drawer?.files ?? null;
+		if (!kilde && filer) {
+			return { navn: `${filer.length} filer`, type: 'Filer', Ikon: FolderInputIcon };
+		}
+		const navn = kilde.split('/').filter(Boolean).pop() || 'Manuell sti';
+		const type = kilde.startsWith('/Volumes/')
+			? 'Montert volum'
+			: kilde
+				? 'Mappe'
+				: 'Filer';
+		const Ikon = kilde.includes('SD') || kilde.includes('sd')
+			? MemoryStickIcon
+			: kilde.toLowerCase().includes('usb')
+				? UsbIcon
+				: kilde.startsWith('/Volumes/')
+					? HardDriveIcon
+					: FolderIcon;
+		return { navn, type, Ikon };
+	});
 
 	// Minimer-tilstand: holder seg mellom filer i samme økt, nullstilles
 	// når en ny jobb starter
@@ -206,55 +237,59 @@
 	function lukk() {
 		app.drawer = null;
 	}
+
+	/** Modalens åpen-tilstand følger drawerens klar-modus. */
+	let klarApen = $state(false);
+	$effect(() => {
+		klarApen = app.drawer?.modus === 'klar';
+	});
 </script>
 
-{#if app.drawer || app.staging || app.phase === 'downloading' || app.phase === 'pushing' || app.phase === 'waiting' || app.phase === 'connected' || app.phase === 'registered'}
-	<Drawer ariaLabel="Importstatus" dataFase={app.phase} minimerbar bind:minimer>
-		{#snippet tittel()}
-			{#if erIGang()}<LoaderCircleIcon class="spin" aria-hidden="true" />{/if}
-			{#if app.staging}
-				Velg prosjekt — {app.staging.files} filer venter
-			{:else if app.drawer?.modus === 'klar'}
-				Importer til prosjekt
-			{:else}
-				{app.statusText}
-			{/if}
-		{/snippet}
-		{#snippet verktoy()}
-			{#if !app.staging && app.phase !== 'downloading' && app.phase !== 'pushing'}
-				<button class="lukk" aria-label="Lukk" onclick={lukk}>
+{#if app.drawer?.modus === 'klar'}
+	<Dialog
+		bind:open={klarApen}
+		onOpenChange={(a) => {
+			if (!a) lukk();
+		}}
+	>
+		<DialogBackdrop />
+		<DialogContent class="import-modal">
+			<div class="modal-hode">
+				<DialogTitle class="modal-tittel">Importer til prosjekt</DialogTitle>
+				<DialogClose aria-label="Lukk" onclick={lukk}>
 					<XIcon size={14} aria-hidden="true" />
-				</button>
-			{/if}
-		{/snippet}
-		{#snippet under()}
-			<!-- Status i toppen: synlig også når draweren er minimert -->
-			{#if app.currentFiles.length > 0}
-				<div class="statusfelt">
-					{#if totalFremdrift !== null}
-						<FremdriftRad verdi={totalFremdrift} maks={100} tekst={totalTekst} detaljer={app.statusText} />
-					{/if}
-				</div>
-			{/if}
-		{/snippet}
+				</DialogClose>
+			</div>
 
-		<!-- Klar-modus: kilde + prosjektvalg (fuzzy) + start -->
-		{#if app.drawer?.modus === 'klar'}
+			<!-- Kildekort: samme kort som i kildelisten -->
+			<div class="kilde-kort" data-slot="kort">
+				<span class="kilde-ikon"><kilde.Ikon aria-hidden="true" /></span>
+				<span class="kilde-navn">{kilde.navn}</span>
+				<span class="kilde-type">{kilde.type}</span>
+			</div>
+
+			{#if !app.drawer.files && !app.drawer.source}
+				<Input
+					bind:value={app.drawer.source}
+					placeholder="Sti til mappe, f.eks. /Volumes/SD-kort"
+					aria-label="Kildemappe"
+					autocomplete="off"
+				/>
+			{:else if app.drawer.files}
+				<p class="hint">{app.drawer.files.length} filer skal importeres:</p>
+				<ul class="fil-liste">
+					{#each app.drawer.files.slice(0, 8) as fil (fil)}
+						<li>{fil.split('/').pop()}</li>
+					{/each}
+					{#if app.drawer.files.length > 8}
+						<li class="fler">+ {app.drawer.files.length - 8} flere …</li>
+					{/if}
+				</ul>
+			{:else}
+				<p class="hint">Kilde: {app.drawer.source}</p>
+			{/if}
+
 			<div class="innhold">
-				{#if !app.drawer.files && !app.drawer.source}
-					<Input
-						bind:value={app.drawer.source}
-						placeholder="Sti til mappe, f.eks. /Volumes/SD-kort"
-						aria-label="Kildemappe"
-						autocomplete="off"
-					/>
-				{:else}
-					<p class="hint">
-						Kilde: {app.drawer.files
-							? `${app.drawer.files.length} filer`
-							: app.drawer.source}
-					</p>
-				{/if}
 				<Input
 					bind:value={sok}
 					placeholder="Prosjektnavn — søk eller skriv nytt"
@@ -284,11 +319,12 @@
 						<span class="aar-badge">{app.yearText.trim() || 'år fra bilde'}</span>
 					</p>
 				{/if}
+			</div>
+
+			<div class="modal-fot">
 				<Button
 					variant="solid"
 					data-variant="solid"
-					// Nytt prosjekt (erNytt) er også et gyldig valg — navnet
-					// kommer fra søkefeltet
 					disabled={(!valgt && !erNytt) ||
 						!sok.trim() ||
 						(!app.drawer.files && !app.drawer.source.trim())}
@@ -297,7 +333,35 @@
 					Start import
 				</Button>
 			</div>
-		{/if}
+		</DialogContent>
+	</Dialog>
+{:else if app.drawer || app.staging || app.phase === 'downloading' || app.phase === 'pushing' || app.phase === 'waiting' || app.phase === 'connected' || app.phase === 'registered'}
+	<Drawer ariaLabel="Importstatus" dataFase={app.phase} minimerbar bind:minimer>
+		{#snippet tittel()}
+			{#if erIGang()}<LoaderCircleIcon class="spin" aria-hidden="true" />{/if}
+			{#if app.staging}
+				Velg prosjekt — {app.staging.files} filer venter
+			{:else}
+				{app.statusText}
+			{/if}
+		{/snippet}
+		{#snippet verktoy()}
+			{#if !app.staging && app.phase !== 'downloading' && app.phase !== 'pushing'}
+				<button class="lukk" aria-label="Lukk" onclick={lukk}>
+					<XIcon size={14} aria-hidden="true" />
+				</button>
+			{/if}
+		{/snippet}
+		{#snippet under()}
+			<!-- Status i toppen: synlig også når draweren er minimert -->
+			{#if app.currentFiles.length > 0}
+				<div class="statusfelt">
+					{#if totalFremdrift !== null}
+						<FremdriftRad verdi={totalFremdrift} maks={100} tekst={totalTekst} detaljer={app.statusText} />
+					{/if}
+				</div>
+			{/if}
+		{/snippet}
 
 		<!-- Staging: kilder uten prosjekt — velg målet og flytt -->
 		{#if app.staging}
@@ -564,4 +628,96 @@
 		white-space: nowrap;
 		max-width: 100%;
 	}
+	/* Import-modal (klar-modus): kildekort + prosjektvalg + fil-liste */
+	:global([data-slot='dialog-content'].import-modal) {
+		width: min(34rem, calc(100vw - 3rem));
+		display: flex;
+		flex-direction: column;
+		gap: 0.9rem;
+	}
+
+	.modal-hode {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.modal-tittel {
+		flex: 1;
+		margin: 0;
+		font-size: 1.05rem;
+	}
+
+	.modal-hode :global([aria-label='Lukk']) {
+		display: inline-flex;
+		padding: 0.25rem;
+		border: none;
+		background: none;
+		border-radius: var(--ui-radius);
+		color: var(--ui-muted-foreground);
+		cursor: pointer;
+	}
+
+	.kilde-kort {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.7rem 0.9rem;
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+	}
+
+	.kilde-ikon {
+		display: grid;
+		place-items: center;
+		width: 2.2rem;
+		height: 2.2rem;
+		border-radius: var(--ui-radius);
+		background: var(--ui-muted);
+	}
+
+	.kilde-ikon :global(svg) {
+		width: 1.2rem;
+		height: 1.2rem;
+	}
+
+	.kilde-navn {
+		flex: 1;
+		font-weight: 600;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.kilde-type {
+		font-size: 0.72rem;
+		color: var(--ui-muted-foreground);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+	}
+
+	.fil-liste {
+		list-style: none;
+		margin: 0;
+		padding: 0.4rem 0.6rem;
+		border: 1px solid var(--ui-border);
+		border-radius: var(--ui-radius);
+		max-height: 9rem;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		font-size: 0.8rem;
+		font-family: var(--ui-font-mono, ui-monospace, monospace);
+	}
+
+	.fil-liste .fler {
+		color: var(--ui-muted-foreground);
+	}
+
+	.modal-fot {
+		display: flex;
+		justify-content: flex-end;
+	}
+
 </style>

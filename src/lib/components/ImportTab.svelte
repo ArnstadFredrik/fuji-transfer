@@ -126,6 +126,11 @@
 					disabled={!app.dir}
 					aria-label="Synkroniser fra kamera"
 				>
+					<span
+						class="sync-indikator"
+						data-paa={erIGang() && app.drawer?.source === 'kamera' ? '' : undefined}
+						title={erIGang() && app.drawer?.source === 'kamera' ? 'Synkronisering på' : 'Synkronisering av'}
+					></span>
 					<span class="kort-ikon"><CameraIcon aria-hidden="true" /></span>
 					<span class="kort-navn">{app.cameraName || 'Fujifilm X-T1'}</span>
 					<span class="kort-type">Synkroniser fra kamera</span>
@@ -180,17 +185,6 @@
 		{/if}
 	</section>
 
-	<!-- Logg -->
-	{#if app.log.length > 0}
-		<section class="kort">
-			<h2>Logg</h2>
-			<ul class="logg">
-				{#each app.log as l}
-					<li><span class="klokke">{l.time}</span> {l.text}</li>
-				{/each}
-			</ul>
-		</section>
-	{/if}
 </div>
 
 <style>
@@ -276,14 +270,6 @@
 		padding: 1rem 0.25rem;
 	}
 
-	.kort h2 {
-		margin: 0 0 0.6rem;
-		font-size: 0.8rem;
-		text-transform: uppercase;
-		letter-spacing: 0.08em;
-		color: var(--ui-muted-foreground);
-	}
-
 	.status {
 		margin: 0 0 0.6rem;
 		font-weight: 500;
@@ -304,20 +290,30 @@
 		font-weight: 600;
 	}
 
-	.logg {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		max-height: 14rem;
-		overflow-y: auto;
-		font-size: 0.8rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
+.sync-indikator {
+		position: absolute;
+		inset-block-start: 0.45rem;
+		inset-inline-end: 0.45rem;
+		width: 0.6rem;
+		height: 0.6rem;
+		border-radius: 999px;
+		background: var(--ui-muted-foreground);
+		opacity: 0.5;
 	}
 
-	.klokke {
-		color: var(--ui-muted-foreground);
-		font-variant-numeric: tabular-nums;
+	.sync-indikator[data-paa] {
+		background: var(--ui-primary);
+		opacity: 1;
+		animation: sync-puls 1.4s ease-in-out infinite;
+	}
+
+	@keyframes sync-puls {
+		0%,
+		100% {
+			box-shadow: 0 0 0 0 color-mix(in srgb, var(--ui-primary) 45%, transparent);
+		}
+		50% {
+			box-shadow: 0 0 0 0.3rem color-mix(in srgb, var(--ui-primary) 45%, transparent);
+		}
 	}
 </style>

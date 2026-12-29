@@ -500,10 +500,14 @@ pub fn push_pending_project(
                     size,
                     uploaded_at: now_secs(),
                 };
-                let ps = state.projects.entry(sanitize_project(project)).or_default();
+                // FERSK state per fil: andre pushere (auto-push, drawer-jobb)
+                // kan ha markert filer i mellomtiden — gammelt snapshot ville
+                // overskrevet deres markeringer (last-write-wins-tap).
+                let mut fersk = load_state(library_root);
+                let ps = fersk.projects.entry(sanitize_project(project)).or_default();
                 ps.uploaded.insert(name.clone(), uploaded_entry);
                 ps.year = Some(year);
-                save_state(library_root, &state)?;
+                save_state(library_root, &fersk)?;
                 on_event(SyncEvent::Uploaded {
                     file: name,
                     project: project.to_string(),

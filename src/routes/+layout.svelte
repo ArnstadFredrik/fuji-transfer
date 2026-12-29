@@ -4,7 +4,8 @@
 	import { Toast, ToastStabel } from '@arnstadfredrik/bilde-ui';
 	import ImportDrawer from '#lib/components/import-drawer.svelte';
 	import { invoke } from '@tauri-apps/api/core';
-	import { app, addLog, erIGang, erOnline } from '#lib/appstate.svelte';
+	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+	import { app, addLog, avsluttJobb, erIGang, erOnline, startJobb } from '#lib/appstate.svelte';
 	import '@ui-sdk/core/web.css';
 	import '@arnstadfredrik/bilde-ui/tema.css';
 	import '../app.css';

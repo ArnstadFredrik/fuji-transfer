@@ -361,6 +361,18 @@ pub fn push_single_file(
     part(&mut prelude, "prosjekt", project);
     part(&mut prelude, "aar", &year.to_string());
     part(&mut prelude, "hash", &hash);
+    // Klientens sidecar-meta (rating/flag/tags) følger med opplastingen —
+    // serveren skriver den inn i sidecaren, så vurderinger synker i
+    // biblioteket fra første stund (se skillen: sidecar-formater).
+    if let Some(Some(m)) = crate::preview::les_sidecar_meta(file)
+        .map(|m| serde_json::to_string(&serde_json::json!({
+            "rating": m.rating,
+            "flag": m.flag,
+            "tags": m.tags
+        })).ok())
+    {
+        part(&mut prelude, "meta", &m);
+    }
     prelude.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     prelude.extend_from_slice(
         format!(
@@ -478,6 +490,14 @@ pub fn push_pending_project(
             }
             let name = entry.file_name().to_string_lossy().to_string();
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            // Sidecarer (.xmp/.rrdata) skal ALDRI pushes som bilder —
+            // serverens meta kommer med bildeopplastingen (meta-feltet).
+            let er_sidecar = name.to_lowercase().ends_with(".xmp")
+                || name.to_lowercase().ends_with(".rrdata")
+                || name.starts_with('.');
+            if er_sidecar {
+                continue;
+            }
             let already = project_state
                 .uploaded
                 .get(&name)

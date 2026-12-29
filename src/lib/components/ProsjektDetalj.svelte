@@ -100,6 +100,65 @@
 		return () => stoppOpplastPolling();
 	});
 
+	/** Server-endringer på åpent prosjekt hentes periodisk: rating/flagg/
+	 * tags/duplikat fra web-appen (eller andre klienter) merker radene her
+	 * — uten å rive grid-et. Nye bilder (server-only) legges til fortløpende. */
+	function synkMetaFraServer() {
+		if (!app.detalj || !erOnline()) return;
+		const kanal = new Channel<Bilde>();
+		kanal.onmessage = (b) => {
+			const nokkel = `${b.subfolder}/${b.file}`;
+			const eksisterende = bilder.find((x) => nokkel === `${x.subfolder}/${x.file}`);
+			if (eksisterende) {
+				// Server-vinner ved avvik — unntak: lokale uopplastede bilder
+				// har nyere vurderinger enn serveren kjenner til.
+				if (eksisterende.kilde === 'server' || eksisterende.opplastet) {
+					eksisterende.rating = b.rating;
+					eksisterende.flag = b.flag;
+					eksisterende.tags = b.tags;
+				}
+				if (b.duplikatAv && !eksisterende.duplikatAv) {
+					eksisterende.duplikatAv = b.duplikatAv;
+				}
+			} else if (bildeFinnesIkkeLokalt(b)) {
+				bilder.push({
+					file: b.file,
+					subfolder: b.subfolder,
+					raw: b.raw,
+					rating: b.rating,
+					flag: b.flag,
+					tags: b.tags,
+					rotasjon: b.rotasjon ?? 0,
+					src: serverPreviewUrl(b),
+					duplikatAv: b.duplikatAv ?? null,
+					kilde: 'server',
+					opplastet: true
+				});
+			}
+		};
+		invoke<number>('hent_server_bilder', {
+			injectUrl: app.injectUrl,
+			year: app.detalj.year,
+			project: app.detalj.name,
+			onBilde: kanal
+		}).catch(() => {
+			// Serveren kan være utilgjengelig — neste runde prøver igjen
+		});
+	}
+
+	function bildeFinnesIkkeLokalt(b: Bilde): boolean {
+		// Server-only bilder legges til; lokale rader finnes allerede
+		return !bilder.some((x) => `${x.subfolder}/${x.file}` === `${b.subfolder}/${b.file}`);
+	}
+
+	$effect(() => {
+		if (!app.detalj) return;
+		const id = setInterval(() => {
+			if (erOnline() && !laster) synkMetaFraServer();
+		}, 30_000);
+		return () => clearInterval(id);
+	});
+
 	function nokkel(b: { subfolder: string; file: string }): string {
 		return `${b.subfolder}/${b.file}`;
 	}

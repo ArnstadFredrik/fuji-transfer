@@ -642,7 +642,7 @@
 		gap: 0.5rem;
 	}
 
-	.modal-tittel {
+	:global(.modal-tittel) {
 		flex: 1;
 		margin: 0;
 		font-size: 1.05rem;

@@ -220,6 +220,16 @@
 			clientName?: string;
 			yearText?: string;
 		}>('les_innstillinger').then((i) => {
+			// Engangs-migrering fra localStorage: filen opprettet før skiftet
+			// er tom — hent de gamle verdiene (hvis de finnes) og skriv dem inn.
+			const tom = !i.dir && !i.injectUrl;
+			if (tom && localStorage.getItem('ft-dir')) {
+				i.dir = localStorage.getItem('ft-dir') ?? '';
+				i.injectUrl = localStorage.getItem('ft-inject-url') ?? '';
+				i.prosjekt = localStorage.getItem('ft-project') ?? undefined;
+				i.clientName = localStorage.getItem('ft-client-name') ?? undefined;
+				i.yearText = localStorage.getItem('ft-year') ?? undefined;
+			}
 			app.dir = i.dir ?? '';
 			app.injectUrl = i.injectUrl ?? '';
 			app.project = i.prosjekt ?? `X-T1 ${new Date().toISOString().slice(0, 10)}`;

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Channel, invoke } from '@tauri-apps/api/core';
 	import {
+		CheckCircleIcon,
 		ChevronLeftIcon,
 		ChevronRightIcon,
 		CopyIcon,
@@ -40,6 +41,8 @@
 		/** Server-prosjekt: meta går rett til serveren. Lokalt: sidecar + push. */
 		kilde: 'server' | 'lokal';
 		opplastet: boolean;
+		/** Serverens meta_endret_ms — siste-vinner-konflikten mot lokal sidecar. */
+		meta_endret_ms: number;
 	};
 
 	let bilder = $state<GalleriBilde[]>([]);
@@ -92,6 +95,10 @@
 			: null
 	);
 
+	/** Synkroniseringsstatus for meta/sidecarer: 'alle' = ingen lokale
+	 * endringer som venter, 'synkroniserer' = sender/mottar nå. */
+	let synkStatus = $state<'alle' | 'synkroniserer'>('alle');
+
 	// Poll opplastingsstatus mens visningen lever
 	$effect(() => {
 		startOpplastPolling();
@@ -108,12 +115,17 @@
 			const nokkel = `${b.subfolder}/${b.file}`;
 			const eksisterende = bilder.find((x) => nokkel === `${x.subfolder}/${x.file}`);
 			if (eksisterende) {
-				// Server-vinner ved avvik — unntak: lokale uopplastede bilder
-				// har nyere vurderinger enn serveren kjenner til.
-				if (eksisterende.kilde === 'server' || eksisterende.opplastet) {
+				// NYEST VINNER: serverens meta_endret_ms mot lokal sidecar-mtime
+				// (meta_endret_ms på raden). En eldre lokal endring som ennå ikke
+				// er sendt, overskriver ikke en nyere web-app-endring — serverens
+				// verdier hentes inn i stedet.
+				const serverTid = b.meta_endret_ms ?? 0;
+				const lokalTid = eksisterende.meta_endret_ms ?? 0;
+				if (serverTid > lokalTid) {
 					eksisterende.rating = b.rating;
 					eksisterende.flag = b.flag;
 					eksisterende.tags = b.tags;
+					eksisterende.meta_endret_ms = serverTid;
 				}
 				if (b.duplikatAv && !eksisterende.duplikatAv) {
 					eksisterende.duplikatAv = b.duplikatAv;
@@ -130,7 +142,8 @@
 					src: serverPreviewUrl(b),
 					duplikatAv: b.duplikatAv ?? null,
 					kilde: 'server',
-					opplastet: true
+					opplastet: true,
+					meta_endret_ms: b.meta_endret_ms ?? 0
 				});
 			}
 		};
@@ -251,7 +264,8 @@
 				src: serverPreviewUrl(b),
 				duplikatAv: b.duplikatAv ?? null,
 				kilde: 'server',
-				opplastet: true
+				opplastet: true,
+				meta_endret_ms: b.meta_endret_ms ?? 0
 			});
 		};
 		await invoke<number>('hent_server_bilder', {
@@ -302,7 +316,8 @@
 						src: serverPreviewUrl(b),
 						duplikatAv: b.duplikatAv ?? null,
 						kilde: 'server',
-						opplastet: true
+						opplastet: true,
+						meta_endret_ms: b.meta_endret_ms ?? 0
 					});
 				};
 				await invoke<number>('hent_server_bilder', {
@@ -339,6 +354,7 @@
 			flag: boolean;
 			tags: string[];
 			uploaded: boolean;
+			meta_mtime_ms: number;
 		}[]>('list_local_bilder', {
 			dir: app.dir,
 			year: app.detalj.year,
@@ -357,7 +373,9 @@
 				src: sti ? `preview://localhost/?sti=${encodeURIComponent(sti)}` : null,
 				duplikatAv: null,
 				kilde: 'lokal',
-				opplastet: l.uploaded
+				opplastet: l.uploaded,
+				// Lokal sidecar-mtime er den lokale endringstiden
+				meta_endret_ms: l.meta_mtime_ms
 			} satisfies GalleriBilde;
 		});
 	}
@@ -388,6 +406,7 @@
 
 			// 2. Serveren: lokale filer pushes først hvis de mangler der, så meta
 			if (erOnline()) {
+				synkStatus = 'synkroniserer';
 				if (b.kilde === 'lokal' && !b.opplastet) {
 					await invoke('push_fil', {
 						dir: app.dir,
@@ -409,6 +428,7 @@
 						rating,
 						tags,
 						rotasjon: b.rotasjon ?? 0,
+						endret_tid: Math.floor(Date.now()),
 						flag
 					});
 				}
@@ -417,6 +437,8 @@
 			b.rating = gammel;
 			b.flag = gammelFlag;
 			addLog(`Kunne ikke lagre vurdering: ${e}`);
+		} finally {
+			synkStatus = 'alle';
 		}
 	}
 
@@ -545,6 +567,19 @@
 					Laster opp: {prosjektOpplast.opplastet}/{prosjektOpplast.total}
 					({Math.round((prosjektOpplast.opplastet * 100) / Math.max(1, prosjektOpplast.total))} %)
 				</span>
+			{:else if prosjektOpplast && prosjektOpplast.total > 0}
+				<span class="opplast-status ferdig" role="status">
+					<CheckCircleIcon aria-hidden="true" size={12} />
+					Bilder lastet opp
+				</span>
+			{/if}
+			{#if synkStatus === 'synkroniserer'}
+				<span class="opplast-status" role="status">
+					<LoaderCircleIcon class="snurr" aria-hidden="true" size={12} />
+					Synkroniserer endringer …
+				</span>
+			{:else}
+				<span class="synk-alle" role="status">Alle filer er synkronisert</span>
 			{/if}
 			<span class="hint">
 				{synlige.length} av {bilder.length} vist ·
@@ -736,6 +771,15 @@
 		font-weight: 600;
 		border: none;
 		background: none;
+	}
+
+	.opplast-status.ferdig {
+		color: var(--ui-primary);
+	}
+
+	.synk-alle {
+		color: var(--ui-muted-foreground);
+		font-size: 0.8rem;
 	}
 
 	.opplast-status :global(svg.snurr) {

@@ -155,6 +155,8 @@ export type Bilde = {
 	preview?: string | null;
 	/** Samme innhold (SHA-256) finnes også her (serverens duplikatinfo). */
 	duplikatAv?: string | null;
+	/** Serverens meta_endret_ms (siste-vinner-konflikten) — server-strømmen. */
+	meta_endret_ms?: number;
 };
 
 export const app = $state({

@@ -408,6 +408,7 @@
 						subfolder: b.subfolder,
 						rating,
 						tags,
+						rotasjon: b.rotasjon ?? 0,
 						flag
 					});
 				}
@@ -435,7 +436,7 @@
 		if (!current) return;
 		// Visningsrotasjon i sesjonen; server-prosjekter lagres via /roter
 		current.rotasjon = (((current.rotasjon + delta) % 360) + 360) % 360;
-		if (current.kilde === 'server' && erOnline()) {
+		if ((current.kilde === 'server' || current.opplastet) && erOnline()) {
 			try {
 				const rotasjon = await invoke<number>('server_roter', {
 					injectUrl: app.injectUrl,

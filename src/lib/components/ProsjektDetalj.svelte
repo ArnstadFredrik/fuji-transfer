@@ -586,7 +586,7 @@
 </div>
 
 <!-- Storvisning: navigering og hurtigtaster som bilde-inject -->
-<Dialog bind:open={viewerApen}>
+<Dialog bind:open={viewerApen} closeOnOutsidePress={false}>
 	<DialogBackdrop />
 	<DialogContent class="storvisning">
 		{#if current}

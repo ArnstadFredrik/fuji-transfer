@@ -1194,7 +1194,7 @@ async fn hent_jobbko(inject_url: String) -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 fn sync_running() -> bool {
-    RUNNING.load(Ordering::SeqCst)
+    RUNNING.load(Ordering::SeqCst) > 0
 }
 
 #[tauri::command]

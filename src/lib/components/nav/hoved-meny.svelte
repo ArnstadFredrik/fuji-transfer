@@ -39,7 +39,7 @@
 	{#snippet hoyre()}
 			<span class="kilde">
 				<HardDriveIcon aria-hidden="true" size={14} />
-				{app.dir || 'velg biblioteksrot'}
+				<span>{app.dir || 'velg biblioteksrot'}</span>
 			</span>
 			<JobbMeny jobber={rader} tittel="Opplastingsjobber" tomTekst="Ingen opplastingsjobber ennå." />
 	{/snippet}
@@ -52,9 +52,17 @@
 		gap: 0.3rem;
 		font-size: 0.8rem;
 		color: var(--ui-muted-foreground);
-		max-width: 14rem;
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		flex: none;
+	}
+
+	/* Smal skjerm: bare ikonet, banen tar plassen fra jobbmenyen */
+	@media (max-width: 52rem) {
+		.kilde span {
+			display: none;
+		}
 	}
 </style>

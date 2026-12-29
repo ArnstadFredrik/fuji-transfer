@@ -4,6 +4,7 @@
 		ChevronLeftIcon,
 		ChevronRightIcon,
 		CopyIcon,
+		LoaderCircleIcon,
 		RotateCcwIcon,
 		RotateCwIcon
 	} from '@lucide/svelte';
@@ -12,9 +13,11 @@
 	import {
 		app,
 		addLog,
+		avsluttJobb,
 		erOnline,
 		prosjektUrl,
 		opplastStatus,
+		startJobb,
 		startOpplastPolling,
 		stoppOpplastPolling,
 		type Bilde
@@ -142,13 +145,31 @@
 			total: number;
 			opprettet: boolean;
 		}>();
-		kanal.onmessage = (f) => previewKlar.add(`${f.subfolder}/${f.file}`);
+		// Jobben vises i jobbmenyen og Jobber-fanen (aktive jobber)
+		const jobbId = startJobb('previews', app.detalj.name, app.detalj.year);
+		let ferdige = 0;
+		let total = 0;
+		kanal.onmessage = (f) => {
+			previewKlar.add(`${f.subfolder}/${f.file}`);
+			ferdige += 1;
+			total = f.total || total;
+		};
 		invoke<number>('generer_previews', {
 			dir: app.dir,
 			year: app.detalj.year,
 			project: app.detalj.name,
 			onFerdig: kanal
-		}).catch((e) => addLog(`Preview-generering feilet: ${e}`));
+		})
+			.then((antall) => {
+				avsluttJobb('ferdig', { placed: 0, skipped: 0, uploaded: antall, failed: 0 });
+				addLog(`Previews generert for ${app.detalj?.name}: ${antall} bilder.`);
+			})
+			.catch((e) => {
+				avsluttJobb('feilet', null, `Preview-generering: ${e}`);
+				addLog(`Preview-generering feilet: ${e}`);
+			});
+		void ferdige;
+		void total;
 	}
 
 	// Holder viewer-indeksen i fanget når filteret endres
@@ -462,9 +483,13 @@
 				{ tekst: app.detalj?.name ?? '', aktiv: true }
 			]}
 		/>
-		<h2>{app.detalj?.year}/{app.detalj?.name}</h2>
 		{#if kanVise}
-			<Button class="liten" onclick={hentBilder} disabled={laster}>
+			<Button
+				class="liten"
+				onclick={hentBilder}
+				disabled={laster}
+				title="Les bildene og vurderingene på nytt fra disk og server"
+			>
 				{laster ? 'Laster …' : `Oppdater (${bilder.length})`}
 			</Button>
 		{/if}
@@ -480,10 +505,11 @@
 		<div class="row verktoy">
 			<Filterbar bind:minRating bind:flagModus bind:visAvviste bind:kunRaw />
 			{#if prosjektOpplast && prosjektOpplast.opplastet < prosjektOpplast.total}
-				<p class="badge laster" role="status">
-					⇧ Laster opp: {prosjektOpplast.opplastet}/{prosjektOpplast.total}
+				<span class="opplast-status" role="status">
+					<LoaderCircleIcon class="snurr" aria-hidden="true" size={12} />
+					Laster opp: {prosjektOpplast.opplastet}/{prosjektOpplast.total}
 					({Math.round((prosjektOpplast.opplastet * 100) / Math.max(1, prosjektOpplast.total))} %)
-				</p>
+				</span>
 			{/if}
 			<span class="hint">
 				{synlige.length} av {bilder.length} vist ·
@@ -621,67 +647,13 @@
 		gap: 0.75rem;
 	}
 
-	.topp h2 {
-		flex: 1;
-		margin: 0;
-		font-size: 1rem;
-	}
-
 	.verktoy span.hint {
 		margin-inline-start: auto;
-	}
-
-	/* Fuji-varianter av pakkens BildeKort (målrettet via data-slot):
-	   strukturen kommer fra @arnstadfredrik/bilde-ui, detaljene her. */
-	:global([data-slot='bilde-kort']) {
-		gap: 0.25rem;
-	}
-
-	:global([data-slot='bilde-kort'][data-avvist='true']) {
-		opacity: 0.55;
-	}
-
-	:global([data-slot='bilde-kort'][data-valgt='true'] .ramme) {
-		outline: 2px solid var(--ui-primary);
-		outline-offset: 1px;
-	}
-
-	:global([data-slot='bilde-kort'] .ramme) {
-		width: 100%;
-		aspect-ratio: 3 / 2;
-		border-radius: var(--ui-radius);
-		background: var(--ui-muted);
-	}
-
-	:global([data-slot='bilde-kort'] .kort-filnavn) {
-		font-size: 0.7rem;
-		color: var(--ui-muted-foreground);
-		font-family: var(--ui-font-mono, ui-monospace, monospace);
-	}
-
-	:global([data-slot='bilde-kort'] .kort-filnavn.raafil) {
-		opacity: 0.6;
-	}
-
-	:global([data-slot='bilde-kort'] .kort-meta) {
-		gap: 0.5rem;
 	}
 
 	.stor-status {
 		font-size: 0.85rem;
 		margin: 0;
-	}
-
-	.ingen-preview {
-		display: grid;
-		place-items: center;
-		width: 100%;
-		height: 100%;
-		font-size: 0.7rem;
-		color: var(--ui-muted-foreground);
-		padding: 0.5rem;
-		text-align: center;
-		word-break: break-all;
 	}
 
 	:global(button.liten) {
@@ -720,15 +692,24 @@
 		}
 	}
 
-	.badge.laster {
-		margin: 0;
-		padding: 0.3rem 0.6rem;
-		border: 1px solid var(--ui-primary);
-		border-radius: var(--ui-radius);
+	.opplast-status {
+		display: inline-flex;
+		gap: 0.4rem;
+		align-items: center;
 		color: var(--ui-primary);
+		font-size: 0.85rem;
 		font-weight: 600;
-		font-size: 0.8rem;
-		white-space: nowrap;
+		border: none;
+		background: none;
 	}
 
+	.opplast-status :global(svg.snurr) {
+		animation: snurr 1.1s linear infinite;
+	}
+
+	@keyframes snurr {
+		to {
+			transform: rotate(360deg);
+		}
+	}
 </style>

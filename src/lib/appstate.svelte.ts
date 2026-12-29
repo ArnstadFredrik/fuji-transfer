@@ -32,7 +32,7 @@ export type FileProgress = {
 
 export type Jobb = {
 	id: number;
-	kilde: 'kamera' | 'mappe' | 'filer';
+	kilde: 'kamera' | 'mappe' | 'filer' | 'previews';
 	prosjekt: string;
 	aar: number | null;
 	startet: number;
@@ -267,7 +267,7 @@ export async function pollOpplasting(): Promise<void> {
 export function startOpplastPolling(): void {
 	if (opplastTimer) return;
 	pollOpplasting();
-	opplastTimer = setInterval(pollOpplasting, 10_000);
+	opplastTimer = setInterval(pollOpplasting, 4_000);
 }
 
 /** Stopp polling (kalles når visningen rives ned). */

@@ -14,6 +14,7 @@ use fuji_sys as sys;
 pub mod ar;
 pub mod hash;
 pub mod preview;
+pub mod rrdata;
 pub mod sidecar;
 pub mod sync;
 pub use ar::{year_from_file, year_from_mtime, year_from_ptp_date, year_from_unix};
@@ -22,6 +23,7 @@ pub use preview::{
     generer_previews_prosjekt, les_sidecar_meta, list_prosjekt_bilder, mark_uploaded_file,
     preview_bytes, LokalBilde, PreviewFremdrift,
 };
+pub use rrdata::{les_rrdata, rrdata_path, skriv_rrdata};
 pub use sidecar::{oppdater_sidecar, sidecar_path, unescape_xml, BildeMeta};
 pub use sync::{
     classify, flytt_staging_til_prosjekt, list_local_projects, load_state, push_all_pending,
@@ -49,6 +51,8 @@ pub enum Error {
     Io(std::io::Error),
     /// Tom/ugyldig respons der vi forventet data
     InvalidResponse(&'static str),
+    /// Ugyldig/ikke-serderbart innhold (f.eks. .rrdata-JSON)
+    Json(String),
     /// Avbrutt
     Cancelled,
     /// Feil fra HTTP-klienten (bilde-inject-push)
@@ -64,6 +68,7 @@ impl std::fmt::Display for Error {
             Error::InvalidResponse(m) => write!(f, "Ugyldig respons: {m}"),
             Error::Cancelled => write!(f, "Avbrutt"),
             Error::Http(m) => write!(f, "HTTP-feil: {m}"),
+            Error::Json(m) => write!(f, "JSON-feil: {m}"),
         }
     }
 }

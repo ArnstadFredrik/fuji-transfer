@@ -2,9 +2,12 @@
 	import { ChevronDownIcon, SearchIcon, XIcon } from '@lucide/svelte';
 	import { Input } from '@ui-sdk/svelte/input';
 	import { ArSGruppe, Tomt } from '@arnstadfredrik/bilde-ui';
+	import { invoke, Channel } from '@tauri-apps/api/core';
 	import { app, fmtSize, matcher, lasterOppNaa, type ProjectInfo } from '../appstate.svelte';
 
 	let sok = $state('');
+	let bareLokale = $state(false);
+
 
 	type Rad = { year: number; name: string; lokal: ProjectInfo | null; onServer: boolean };
 
@@ -28,7 +31,11 @@
 		return [...ut.values()].sort((a, b) => b.year - a.year || a.name.localeCompare(b.name));
 	});
 
-	const rader = $derived(alle.filter((r) => matcher(r.name, r.year, sok)));
+	const rader = $derived(
+		alle.filter(
+			(r) => (!bareLokale || (r.lokal && !r.onServer)) && matcher(r.name, r.year, sok)
+		)
+	);
 
 	/** År-grupper i data-rekkefølge (nyeste år først). */
 	const aarGrupper = $derived.by(() => {
@@ -41,7 +48,29 @@
 		return [...map.entries()].map(([aar, prosjekter]) => ({ aar, prosjekter }));
 	});
 
+	// Prosjekter som bare finnes lokalt (ikke på serveren)
+	const kunLokale = $derived(alle.filter((r) => r.lokal && !r.onServer).length);
+
 	const sokAktiv = $derived(sok.trim().length > 0);
+
+	/** Prosjekter som allerede er forberedt — hover-forberedelse én gang. */
+	const forberedt = new Set<string>();
+
+	function forberedPreviews(rad: Rad) {
+		// Lokale prosjekter: generer previews NÅ, så galleriet er klart
+		// når prosjektet åpnes. Ikonisk: fire-and-forget, ingen visning.
+		if (!rad.lokal || forberedt.has(`${rad.year}/${rad.name}`)) return;
+		forberedt.add(`${rad.year}/${rad.name}`);
+		const kanal = new Channel();
+		invoke('generer_previews', {
+			dir: app.dir,
+			year: rad.year,
+			project: rad.name,
+			onFerdig: kanal
+		}).catch(() => {
+			// stille — generering skjer ellers ved åpning
+		});
+	}
 
 	// Badge: prosjekter og bilder som ikke er lastet opp
 	const ikkeOpplastet = $derived.by(() => {
@@ -73,6 +102,17 @@
 		</p>
 	{/if}
 
+	{#if kunLokale > 0}
+		<button
+			type="button"
+			class="lokal-filter"
+			data-aktiv={bareLokale ? '' : undefined}
+			onclick={() => (bareLokale = !bareLokale)}
+			aria-pressed={bareLokale}
+		>
+			{bareLokale ? 'Viser bare lokale' : `${kunLokale} bare lokalt`}
+		</button>
+	{/if}
 	<div class="sokelinje">
 		<SearchIcon class="sok-ikon" aria-hidden="true" />
 		<Input
@@ -101,6 +141,8 @@
 								class="rad"
 								onclick={() =>
 									(app.detalj = { year: rad.year, name: rad.name, onServer: rad.onServer })}
+								onmouseenter={() => forberedPreviews(rad)}
+								onfocus={() => forberedPreviews(rad)}
 							>
 								<span class="pname">
 									{rad.name}
@@ -252,6 +294,26 @@
 	.chip[data-onserver] {
 		color: var(--ui-primary);
 		border-color: var(--ui-primary);
+	}
+
+	.lokal-filter {
+		align-self: flex-start;
+		margin: 0;
+		padding: 0.25rem 0.9rem;
+		border: 1px solid var(--ui-border);
+		border-radius: 999px;
+		background: none;
+		color: var(--ui-muted-foreground);
+		font: inherit;
+		font-size: 0.85rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.lokal-filter[data-aktiv] {
+		border-color: var(--ui-primary);
+		color: var(--ui-primary);
+		background: var(--ui-muted);
 	}
 
 </style>

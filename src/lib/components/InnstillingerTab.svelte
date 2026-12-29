@@ -6,7 +6,7 @@
 	import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
 	import { Input } from '@ui-sdk/svelte/input';
 	import { Label } from '@ui-sdk/svelte/label';
-	import { InnstillingerSkall, Kort, type Innstillingsside } from '@arnstadfredrik/bilde-ui';
+	import { InnstillingerSkall, Kort, Tomt, type Innstillingsside } from '@arnstadfredrik/bilde-ui';
 	import {
 		app,
 		addLog,
@@ -285,6 +285,17 @@
 				</div>
 			{/each}
 		</Kort>
+		<Kort tittel="Historikk">
+			{#if app.log.length > 0}
+				<ul class="jobblogg">
+					{#each app.log.slice(-80).reverse() as l (l.time + l.text)}
+						<li><span class="jobb-klokke">{l.time}</span> {l.text}</li>
+					{/each}
+				</ul>
+			{:else}
+				<Tomt>Ingen hendelser logget ennå.</Tomt>
+			{/if}
+		</Kort>
 	{:else if aktiv === 'duplikater'}
 		<Kort tittel="Duplikater">
 			<p class="hint">
@@ -472,6 +483,22 @@
 		margin: 0.25rem 0 0;
 		padding-inline-start: 1rem;
 		font-size: 0.85rem;
+	}
+
+	.jobblogg {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		font-size: 0.8rem;
+	}
+
+	.jobb-klokke {
+		font-variant-numeric: tabular-nums;
+		color: var(--ui-muted-foreground);
+		margin-inline-end: 0.4rem;
 	}
 
 	:global(button.liten) {

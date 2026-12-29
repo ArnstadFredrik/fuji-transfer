@@ -9,6 +9,7 @@
 		UsbIcon
 	} from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
+	import { Dropzone } from '@arnstadfredrik/bilde-ui';
 	import { app, addLog, erIGang, erOnline, startJobb, avsluttJobb } from '../appstate.svelte';
 
 	type MountInfo = { path: string; name: string; kind: 'kamera' | 'sd' | 'usb' | 'disk' };
@@ -113,11 +114,22 @@
 </script>
 
 <div class="stack">
-	<!-- Kilder: kort for hvert montert volum (minnekort/kamera/USB) -->
-	{#if !erIGang() && monterte.length > 0}
+	<!-- Kilder: kameraet alltid, ellers kort for hvert montert volum -->
+	{#if !erIGang()}
 		<section class="kilder">
 			<h3>Kilder</h3>
 			<div class="kort-rad">
+				<button
+					type="button"
+					class="kildekort"
+					onclick={startCamera}
+					disabled={!app.dir}
+					aria-label="Synkroniser fra kamera"
+				>
+					<span class="kort-ikon"><CameraIcon aria-hidden="true" /></span>
+					<span class="kort-navn">{app.cameraName || 'Fujifilm X-T1'}</span>
+					<span class="kort-type">Synkroniser fra kamera</span>
+				</button>
 				{#each kort as m (m.path)}
 					<button
 						type="button"
@@ -134,13 +146,11 @@
 		</section>
 	{/if}
 
-	<!-- Dropzone -->
-	<Button
-		class="dropzone"
-		data-slot="file-input-dropzone"
-		data-drag-over={dragOver ? '' : undefined}
-		disabled={erIGang()}
-		onclick={() => aapneDrawer('', null)}
+	<!-- Dropzone (pakke-komponent, samme uttrykk som web-appen) -->
+	<Dropzone
+		deaktivert={erIGang()}
+		dragOver={dragOver}
+		onAapne={() => aapneDrawer('', null)}
 	>
 		<FolderInputIcon class="ikon" aria-hidden="true" />
 		{#if erIGang()}
@@ -149,17 +159,13 @@
 			<p><strong>Dropp bilder her</strong> — eller klikk for å velge kilde</p>
 			<p data-slot="hint">Minnekort, USB-kamera eller mapper fra Mac-en</p>
 		{/if}
-	</Button>
+	</Dropzone>
 
 	<!-- Kamera -->
 	<section class="kort">
 		<p class="status {app.phase === 'failed' ? 'feil' : ''}">{app.statusText}</p>
 		<div class="row">
-			{#if !erIGang()}
-				<Button data-variant="solid" onclick={startCamera} disabled={!app.dir}>
-					Synkroniser fra kamera
-				</Button>
-			{:else}
+			{#if erIGang()}
 				<Button data-variant="destructive" onclick={cancel}>Avbryt</Button>
 			{/if}
 			<span data-slot="hint">{app.cameraName || 'Fujifilm X-T1'} · PC AutoSave</span>
@@ -251,18 +257,18 @@
 		letter-spacing: 0.05em;
 	}
 
-	:global(button.dropzone) {
+	:global(.dropson) {
 		width: 100%;
 		color: var(--ui-foreground);
 		font-weight: 400;
 	}
 
-	:global(button.dropzone .ikon) {
+	:global(.dropson .ikon) {
 		width: 1.4rem;
 		height: 1.4rem;
 	}
 
-	:global(button.dropzone p) {
+	:global(.dropson p) {
 		margin: 0.15rem 0;
 	}
 

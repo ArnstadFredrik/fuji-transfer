@@ -862,30 +862,79 @@ fn uri_sikker(navn: &str) -> String {
         .collect()
 }
 
+/// SHA-256 av en lokal fil — brukes til hash-basert meta-oppdatering
+/// (uten å sende hele bildet på nytt).
+#[tauri::command]
+async fn bilde_hash(
+    dir: String,
+    year: u32,
+    project: String,
+    subfolder: String,
+    file: String,
+) -> Result<String, String> {
+    let bilde = expand_dir(&dir)
+        .join(year.to_string())
+        .join(&project)
+        .join(&subfolder)
+        .join(&file);
+    // Ivakt: bare filer i det lokale biblioteket
+    let canonical = bilde.canonicalize().map_err(|e| e.to_string())?;
+    let root = expand_dir(&dir).canonicalize().map_err(|e| e.to_string())?;
+    if !canonical.starts_with(&root) {
+        return Err("Filen er utenfor biblioteksroten".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        fc::sha256_fil(&canonical).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
+}
+
 /// POST meta (rating/flag/tags) til serveren.
 #[tauri::command]
 async fn server_meta(
     inject_url: String,
     year: u32,
     project: String,
-    file: String,
-    subfolder: String,
+    file: Option<String>,
+    subfolder: Option<String>,
+    hash: Option<String>,
     rating: i32,
     tags: Vec<String>,
     flag: bool,
+    rotasjon: i32,
+    endret_tid: Option<u64>,
 ) -> Result<(), String> {
     let url = format!(
         "{}/prosjekt/{year}/{}/meta",
         inject_url.trim_end_matches('/'),
         uri_sikker(&project)
     );
-    let body = serde_json::json!({
-        "file": file,
-        "subfolder": subfolder,
-        "rating": rating,
-        "tags": tags,
-        "flag": flag
-    });
+    // Enten hash (bildet finnes på serveren fra før — ingen 30 MB-opplasting
+    // for å flagge/rate) eller file+subfolder (vanlig meta etter push).
+    let mut body = if let Some(h) = hash {
+        serde_json::json!({
+            "hash": h,
+            "rating": rating,
+            "tags": tags,
+            "flag": flag,
+            "rotasjon": rotasjon
+        })
+    } else {
+        serde_json::json!({
+            "file": file,
+            "subfolder": subfolder,
+            "rating": rating,
+            "tags": tags,
+            "flag": flag,
+            "rotasjon": rotasjon
+        })
+    };
+    // Siste-vinner-konflikten: klientens endringstid — serveren avviser en
+    // ELDRE endring (web-appens nyere vinner).
+    if let Some(t) = endret_tid {
+        body["endretTid"] = serde_json::json!(t);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let resp = ureq::post(&url)
             .timeout(std::time::Duration::from_secs(60))
@@ -982,8 +1031,9 @@ async fn hent_opplasting_status(dir: String) -> Result<Vec<OpplastStatus>, Strin
                     total += rd
                         .flatten()
                         .filter(|e| {
-                            let n = e.file_name().to_string_lossy().to_string();
-                            !n.starts_with('.') && !n.ends_with(".xmp")
+                            let n = e.file_name().to_string_lossy().to_lowercase();
+                            // Sidecarer er ikke bilder — ikke i totalen
+                            !n.starts_with('.') && !n.ends_with(".xmp") && !n.ends_with(".rrdata")
                         })
                         .count();
                 }
@@ -1264,6 +1314,7 @@ pub fn run() {
             hent_server_bilder,
             hent_duplikater,
             server_meta,
+            bilde_hash,
             server_roter,
             cancel_sync,
             sync_running,

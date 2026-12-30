@@ -28,21 +28,40 @@ pub fn raf_jpeg_slice(bytes: &[u8]) -> Option<&[u8]> {
     if !bytes.starts_with(b"FUJIFILMCCD-RAW ") {
         return None;
     }
+    // 1) PRIMÆR: header-offsets (84/88) — på X-T1 peker de på den STORE
+    //    preview-JPEG-en (1920×1280). Ekte RAF-er har FF D9-par inne i
+    //    JPEG-segmentdataene (DQT/DHT), så skanning etter SOI/EOI kutter
+    //    en falsk 12 KB-blokk midt i den store — offsets må vinne.
+    if bytes.len() >= 92 {
+        let be = |o: usize| -> u32 {
+            u32::from_be_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]])
+        };
+        let jpg_offset = be(84) as usize;
+        let jpg_len = be(88) as usize;
+        if jpg_offset != 0
+            && jpg_len != 0
+            && jpg_offset + jpg_len <= bytes.len()
+            && bytes[jpg_offset] == 0xff
+            && bytes[jpg_offset + 1] == 0xd8
+        {
+            return Some(&bytes[jpg_offset..jpg_offset + jpg_len]);
+        }
+    }
+    // 2) FALLBACK: skan etter lengste SOI→EOI-blokk (RAF-er med dårlige
+    //    header-felter). Merk: en skannet blokk kan være avkuttet.
     let mut beste: Option<(usize, usize)> = None; // (start, lengde)
     let mut pos = 0usize;
     while pos + 1 < bytes.len() {
         if bytes[pos] == 0xff && bytes[pos + 1] == 0xd8 {
-            // Finn nærmeste EOI (FF D9) — JPEG-er inneholder ikke rå FF D9
-            // i mellomrommet (markører er alltid fulgt av en byte).
             if let Some(slutt) = bytes[pos + 2..]
                 .windows(2)
                 .position(|w| w == [0xff, 0xd9])
             {
-                let lengde = slutt + 4; // inkl. SOI (2) + EOI (2)
+                let lengde = slutt + 4;
                 if beste.map(|(_, l)| lengde > l).unwrap_or(true) {
                     beste = Some((pos, lengde));
                 }
-                pos += lengde; // hopp forbi denne blokken
+                pos += lengde;
             } else {
                 pos += 1;
             }
@@ -55,24 +74,10 @@ pub fn raf_jpeg_slice(bytes: &[u8]) -> Option<&[u8]> {
             return Some(&bytes[start..start + lengde]);
         }
     }
-    // Fallback: header-offsets (84/88) som før
-    if bytes.len() < 92 {
-        return None;
-    }
-    let be = |o: usize| -> u32 {
-        u32::from_be_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]])
-    };
-    let jpg_offset = be(84) as usize;
-    let jpg_len = be(88) as usize;
-    if jpg_offset == 0 || jpg_len == 0 || jpg_offset + jpg_len > bytes.len() {
-        return None;
-    }
-    let jpg = &bytes[jpg_offset..jpg_offset + jpg_len];
-    if jpg.len() < 4 || jpg[0] != 0xff || jpg[1] != 0xd8 {
-        return None;
-    }
-    Some(jpg)
+    None
 }
+
+
 
 /// Preview-navn som serveren bruker: `<kilde-filnavn>.webp`.
 pub fn preview_navn(entry: &str) -> String {
@@ -476,8 +481,12 @@ mod tests {
         // kutte en 11.9 KB falsk blokk. Offsets skal vinne nr de er gyldige.
         let mut raf = b"FUJIFILMCCD-RAW 0201FF119503X-T1".to_vec();
         raf.resize(2048, 0);
-        let stor = lag_jpeg(0xcc, 90_000);
-        let off: usize = 148;
+        let mut stor = lag_jpeg(0xcc, 90_000);
+        // Falsk FF D9-par etter 12 KB (som i ekte DQT/DHT-data) — skanningen
+        // kutter her og velger feil blokk; offsets skal vinne.
+        stor[12_000] = 0xff;
+        stor[12_001] = 0xd9;
+        let off: usize = raf.len(); // JPEG-en legges etter nullfyllen
         let lengde = stor.len();
         raf[84..88].copy_from_slice(&(off as u32).to_be_bytes());
         raf[88..92].copy_from_slice(&(lengde as u32).to_be_bytes());

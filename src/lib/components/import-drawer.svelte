@@ -157,7 +157,8 @@
 				project,
 				year: ar,
 				clientName: app.clientName || null,
-				injectUrl: app.injectUrl || null
+				injectUrl: app.injectUrl || null,
+				samtidighet: app.opplastingsSamtidighet
 			}).catch((e) => {
 				app.phase = 'failed';
 				app.errorText = String(e);
@@ -174,7 +175,8 @@
 				project,
 				year: ar,
 				clientName: app.clientName || null,
-				injectUrl: app.injectUrl || null
+				injectUrl: app.injectUrl || null,
+				samtidighet: app.opplastingsSamtidighet
 			}).catch((e) => {
 				app.phase = 'failed';
 				app.errorText = String(e);
@@ -188,7 +190,8 @@
 				project,
 				year: ar,
 				clientName: app.clientName || null,
-				injectUrl: app.injectUrl || null
+				injectUrl: app.injectUrl || null,
+				samtidighet: app.opplastingsSamtidighet
 			}).catch((e) => {
 				app.phase = 'failed';
 				app.errorText = String(e);
@@ -350,6 +353,17 @@
 			</div>
 
 			<div class="modal-fot">
+				<label class="samtidighet">
+					Opplastinger samtidig
+					<select
+						bind:value={app.opplastingsSamtidighet}
+						aria-label="Samtidige opplastinger til serveren"
+					>
+						{#each [1, 2, 3, 4, 5] as n}
+							<option value={n}>{n}</option>
+						{/each}
+					</select>
+				</label>
 				<Button
 					variant="solid"
 					data-variant="solid"
@@ -746,7 +760,24 @@
 
 	.modal-fot {
 		display: flex;
-		justify-content: flex-end;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.samtidighet {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 12px;
+		opacity: 0.8;
+	}
+	.samtidighet select {
+		background: var(--card, #1a1a1a);
+		color: var(--foreground, #eee);
+		border: 1px solid var(--border, #333);
+		border-radius: 6px;
+		padding: 4px 6px;
+		font-size: 12px;
 	}
 
 </style>

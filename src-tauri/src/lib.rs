@@ -478,6 +478,7 @@ fn start_sync(
     year: Option<u32>,
     client_name: Option<String>,
     inject_url: Option<String>,
+    samtidighet: Option<usize>,
 ) -> Result<(), String> {
     // libfuji tåler bare én tråd per kamera-tilkobling — én kamera-synk om gangen
     if KAMERA_SYNC.swap(true, Ordering::SeqCst) {
@@ -493,6 +494,7 @@ fn start_sync(
             .filter(|p| !p.is_empty()),
         year,
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),
+        samtidighet: samtidighet.unwrap_or(3).clamp(1, 5),
     };
 
     let handle = app.clone();
@@ -513,6 +515,7 @@ fn import_folder(
     year: Option<u32>,
     client_name: Option<String>,
     inject_url: Option<String>,
+    samtidighet: Option<usize>,
 ) -> Result<(), String> {
     let project = project.trim().to_string();
     if project.is_empty() {
@@ -526,6 +529,7 @@ fn import_folder(
         project: Some(project),
         year,
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),
+        samtidighet: samtidighet.unwrap_or(3).clamp(1, 5),
     };
 
     let handle = app.clone();
@@ -549,6 +553,7 @@ fn import_files(
     year: Option<u32>,
     client_name: Option<String>,
     inject_url: Option<String>,
+    samtidighet: Option<usize>,
 ) -> Result<(), String> {
     let project = project.trim().to_string();
     if project.is_empty() {
@@ -565,6 +570,7 @@ fn import_files(
         project: Some(project),
         year,
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),
+        samtidighet: samtidighet.unwrap_or(3).clamp(1, 5),
     };
     let paths: Vec<PathBuf> = files.iter().map(|f| expand_dir(f)).collect();
 

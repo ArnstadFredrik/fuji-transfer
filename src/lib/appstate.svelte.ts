@@ -178,6 +178,8 @@ export const app = $state({
 	projects: [] as ProjectInfo[],
 	/** Totalt antall filer kameraet listet (fra Listing-eventet). */
 	kameraTotal: null as number | null,
+	/** Samtidige opplastinger til serveren (1-5). */
+	opplastingsSamtidighet: 3 as number,
 	serverProjects: [] as ServerProject[],
 	treeFetchedAt: null as number | null,
 	// Monterte volum som er oppdaget men ikke håndtert ennå

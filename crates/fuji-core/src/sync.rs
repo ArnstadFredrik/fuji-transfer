@@ -23,6 +23,8 @@ pub struct SyncConfig {
     pub project: Option<String>,
     /// Manuelt år — None: første bildes EXIF-/PTP-år brukes for hele prosjektet
     pub year: Option<u32>,
+    /// Antall samtidige opplastingsarbeidere (1-5, standard 3)
+    pub samtidighet: usize,
     /// bilde-inject base-URL; None = offline (lagres bare lokalt)
     pub inject_url: Option<String>,
 }
@@ -118,7 +120,7 @@ pub enum SyncEvent {
     TreeUpdated {
         count: usize,
     },
-    Message(&'static str),
+    Message(String),
     Done {
         placed: usize,
         skipped: usize,
@@ -353,7 +355,7 @@ fn hash_finnes_allerede(
     }
     let v: serde_json::Value = resp.into_json().map_err(|e| Error::Http(e.to_string()))?;
     if let Some(hvor) = v["duplikater"][hash].as_str() {
-        on_event(SyncEvent::Message("Serveren har bildet fra før"));
+        on_event(SyncEvent::Message("Serveren har bildet fra før".into()));
         return Ok(Some(hvor.to_string()));
     }
     Ok(None)
@@ -740,6 +742,110 @@ pub fn list_local_projects(library_root: &Path) -> Vec<ProjectInfo> {
 /// `<library_root>/<år>/<prosjekt>/raw|bilde`, push fortløpende.
 /// Blokkerer til ferdig eller [`crate::cancel_sync`] kalles.
 /// Returnerer (plassert, hoppet over, pushet, feilet).
+/// Push én fil med prving ved nettverksfeil (Broken pipe / reset /
+/// timeout). Retrien er trygg: hvis opplastingen faktisk gikk gjennom
+/// men svaret gikk tapt, fanger hash-duplikatsjekken det som "finnes fra
+/// for" og vi fortsetter som opplastet.
+pub fn push_med_retrier(
+inject_url: &str,
+year: u32,
+project: &str,
+file: &Path,
+) -> Result<(u32, String), Error> {
+let mut pause = std::time::Duration::from_millis(1500);
+for forsk in 0..3 {
+        match push_single_file(inject_url, year, project, file, &|_| {}) {
+            Ok(ok) => return Ok(ok),
+            Err(e) => {
+                let tekst = e.to_string().to_lowercase();
+                let nett = [
+                    "broken pipe",
+                    "connection reset",
+                    "reset by peer",
+                    "timed out",
+                    "timeout",
+                    "refused",
+                    "unreachable",
+                    "connection",
+                ]
+                .iter()
+                .any(|k| tekst.contains(k));
+                if !nett || forsk == 2 {
+                    return Err(e);
+                }
+                std::thread::sleep(pause);
+                pause *= 2;
+            }
+        }
+}
+unreachable!()
+}
+
+/// Opplastingsarbeider: tar (subfolder, sti) fra kanalen til den lukkes.
+/// Flere arbeidere kan dele samme mottaker (Mutex) for samtidige
+/// opplastinger.
+fn push_arbeider(
+push_rx: &std::sync::Mutex<std::sync::mpsc::Receiver<(String, PathBuf)>>,
+url: &str,
+year: u32,
+project: &str,
+lib: &Path,
+idx: &std::sync::atomic::AtomicUsize,
+total: usize,
+ev_tx: &std::sync::mpsc::Sender<SyncEvent>,
+) -> (usize, usize) {
+use std::sync::atomic::Ordering;
+let mut u = 0usize;
+let mut f2 = 0usize;
+loop {
+        let job = push_rx.lock().ok().and_then(|g| g.recv().ok());
+        let Some((sub, sti)) = job else { break };
+        match push_med_retrier(url, year, project, Path::new(&sti)) {
+            Ok(_) => {
+                let filnavn = Path::new(&sti)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let _ = crate::preview::mark_uploaded_file(lib, year, project, &filnavn, 0);
+                if let Ok(kat) = crate::katalog::aapne(&crate::katalog::katalog_sti()) {
+                    let hash = crate::sha256_fil(Path::new(&sti)).ok();
+                    let _ = crate::katalog::oppdater_fil(
+                        &kat,
+                        year as i64,
+                        project,
+                        &sub,
+                        &filnavn,
+                        hash.as_deref(),
+                        true,
+                        Some(now_secs() as i64),
+                    );
+                }
+                let n = idx.fetch_add(1, Ordering::SeqCst) + 1;
+                let _ = ev_tx.send(SyncEvent::Uploaded {
+                    file: filnavn,
+                    project: project.to_string(),
+                    index: n,
+                    total,
+                });
+                u += 1;
+            }
+            Err(e) => {
+                f2 += 1;
+                let filnavn = Path::new(&sti)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let _ = ev_tx.send(SyncEvent::Message(format!(
+                    "Opplasting av {} feilet etter prving: {}. Bildet kan ha kommet frem — det sjekkes mot serveren ved neste synk.",
+                    filnavn, e
+                )));
+            }
+        }
+}
+(u, f2)
+}
+
+
 pub fn run_camera_sync(
     cfg: &SyncConfig,
     on_event: &dyn Fn(SyncEvent),
@@ -747,13 +853,13 @@ pub fn run_camera_sync(
     crate::reset_cancel();
     std::fs::create_dir_all(&cfg.library_root)?;
 
-    on_event(SyncEvent::Message("Venter på kamera (PC AutoSave) …"));
+    on_event(SyncEvent::Message("Venter på kamera (PC AutoSave) …".into()));
     let mut cam = Camera::wait_autosave(&cfg.client_name, &on_event)?;
 
     let camera = cam.camera_name();
     on_event(SyncEvent::Connected { camera });
 
-    on_event(SyncEvent::Message("Lister kortet …"));
+    on_event(SyncEvent::Message("Lister kortet …".into()));
     let files = cam.list_files()?;
     on_event(SyncEvent::Listing { count: files.len() });
 
@@ -776,7 +882,7 @@ pub fn run_camera_sync(
     let target_base = match &project {
         Some(p) => {
             let dir = cfg.library_root.join(year.to_string()).join(p);
-            on_event(SyncEvent::Message("Laster ned til prosjektet …"));
+            on_event(SyncEvent::Message("Laster ned til prosjektet …".into()));
             dir
         }
         None => {
@@ -804,63 +910,41 @@ pub fn run_camera_sync(
     let mut uploaded = 0usize;
     let mut failed = 0usize;
 
-    // Opplastingen kjrer i egen trd: importen fortsetter mot kameraet
+// Opplastingen kjrer i egen trd: importen fortsetter mot kameraet
     // mens filer pushes (fase: import og opplasting i parallell).
     let (push_tx, push_rx) = std::sync::mpsc::channel::<(String, PathBuf)>();
     let (ev_tx, ev_rx) = std::sync::mpsc::channel::<SyncEvent>();
-    let upload_trd = if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
+    let delte_mottakere = if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
         let url = url.clone();
         let project = p.clone();
         let library_root = cfg.library_root.clone();
         let ev_tx = ev_tx.clone();
-        Some(std::thread::spawn(move || {
-            let mut u = 0usize;
-            let mut f2 = 0usize;
-            let mut idx = 0usize;
-            while let Ok((sub, sti)) = push_rx.recv() {
-                idx += 1;
-                match push_single_file(&url, year as u32, &project, &sti, &|_| {}) {
-                    Ok(_) => {
-                        let filnavn = std::path::Path::new(&sti)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_default();
-                        let _ = crate::preview::mark_uploaded_file(&library_root, year as u32, &project, &filnavn, 0);
-                        // Katalogen: opplastet + innholds-hash
-                        if let Ok(kat) = crate::katalog::aapne(&crate::katalog::katalog_sti()) {
-                            let hash = crate::sha256_fil(std::path::Path::new(&sti)).ok();
-                            let _ = crate::katalog::oppdater_fil(
-                                &kat,
-                                year as i64,
-                                &project,
-                                &sub,
-                                &filnavn,
-                                hash.as_deref(),
-                                true,
-                                Some(now_secs() as i64),
-                            );
-                        }
-                        u += 1;
-                        let _ = ev_tx.send(SyncEvent::Uploaded {
-                            file: std::path::Path::new(&sti)
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_default(),
-                            project: project.clone(),
-                            index: idx,
-                            total: total_files,
-                        });
-                    }
-                    Err(_) => {
-                        f2 += 1;
-                        let _ = ev_tx.send(SyncEvent::Message(
-                            "Opplasting feilet (prves igjen ved neste runde)".into(),
-                        ));
-                    }
-                }
-            }
-            (u, f2)
-        }))
+        let push_rx = std::sync::Arc::new(std::sync::Mutex::new(push_rx));
+        let idx = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let antall = cfg.samtidighet.clamp(1, 5);
+        Some((0..antall)
+                .map(|_| {
+                    let push_rx = std::sync::Arc::clone(&push_rx);
+                    let idx = std::sync::Arc::clone(&idx);
+                    let ev_tx = ev_tx.clone();
+                    let url = url.clone();
+                    let project = project.clone();
+                    let library_root = library_root.clone();
+                    std::thread::spawn(move || {
+                        push_arbeider(
+                            &push_rx,
+                            &url,
+                            year as u32,
+                            &project,
+                            &library_root,
+                            &idx,
+                            total_files,
+                            &ev_tx,
+                        )
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
     } else {
         None
     };
@@ -931,7 +1015,7 @@ pub fn run_camera_sync(
                         index,
                         total: total_files,
                     });
-                    if let Some(p) = &project {
+                    if project.is_some() {
                         let _ = push_tx.send((
                             if f.is_raw() { "raw".to_string() } else { "bilde".to_string() },
                             final_path.clone(),
@@ -941,7 +1025,7 @@ pub fn run_camera_sync(
                 Err(e) => {
                     let _ = std::fs::remove_file(&tmp);
                     let _ = e;
-                    on_event(SyncEvent::Message("Nedlasting feilet"));
+                    on_event(SyncEvent::Message("Nedlasting feilet".into()));
                     return Err(Error::InvalidResponse("nedlasting feilet"));
                 }
             }
@@ -952,12 +1036,12 @@ pub fn run_camera_sync(
     // Opplastingen skjer i upload-trden (parallelt med nedlastingen) —
     // import-lkken blokkeres aldri av hashing/opplasting.
     drop(push_tx);
-    if let Some(h) = upload_trd {
+    if let Some(hender) = delte_mottakere {
         loop {
             while let Ok(ev) = ev_rx.try_recv() {
                 on_event(ev);
             }
-            if h.is_finished() {
+            if hender.iter().all(|h| h.is_finished()) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -965,12 +1049,14 @@ pub fn run_camera_sync(
         while let Ok(ev) = ev_rx.try_recv() {
             on_event(ev);
         }
-        match h.join() {
-            Ok((u, f2)) => {
-                uploaded += u;
-                failed += f2;
+        for h in hender {
+            match h.join() {
+                Ok((u, f2)) => {
+                    uploaded += u;
+                    failed += f2;
+                }
+                Err(_) => failed += 1,
             }
-            Err(_) => failed += 1,
         }
     }
 
@@ -1199,31 +1285,31 @@ fn ingest_paths(
     // plasserte filer fortløpende (serveren støtter flere opplastingar).
     // Kopier-løkken varsler per fil over en kanal; når kanalen lukkes tar
     // arbeideren en siste runde og summerer.
-    let (push_tx, push_rx) = std::sync::mpsc::channel::<()>();
-    let pusher = match (cfg.inject_url.clone(), project.clone()) {
-        (Some(url), Some(p)) => {
-            let lib = cfg.library_root.clone();
-            let ev = std::sync::Arc::clone(&on_event);
-            Some(std::thread::spawn(move || {
-                let mut uploaded = 0usize;
-                let mut failed = 0usize;
-                while push_rx.recv().is_ok() {
-                    // Push-feil (serveren utilgjengelig) er ikke-fatal:
-                    // filene ligger lokalt og prøves ved neste runde/oppstart
-                    if let Ok((a, b)) = push_pending_project(&lib, year, &p, &url, &*ev) {
-                        uploaded += a;
-                        failed += b;
-                    }
-                }
-                // Siste runde: alt som gjenstår (eller ble lagt til underveis)
-                if let Ok((a, b)) = push_pending_project(&lib, year, &p, &url, &*ev) {
-                    uploaded += a;
-                    failed += b;
-                }
-                (uploaded, failed)
-            }))
-        }
-        _ => None,
+    let (push_tx, push_rx) = std::sync::mpsc::channel::<(String, PathBuf)>();
+    let (ev_tx, ev_rx) = std::sync::mpsc::channel::<SyncEvent>();
+    let total_filer = media.len();
+    let antall_arbeidere = if let (Some(url), Some(p)) = (cfg.inject_url.clone(), project.clone()) {
+        let lib = cfg.library_root.clone();
+        let push_rx = std::sync::Arc::new(std::sync::Mutex::new(push_rx));
+        let idx = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let antall = cfg.samtidighet.clamp(1, 5);
+        Some(
+            (0..antall)
+                .map(|_| {
+                    let push_rx = std::sync::Arc::clone(&push_rx);
+                    let idx = std::sync::Arc::clone(&idx);
+                    let ev_tx = ev_tx.clone();
+                    let url = url.clone();
+                    let p = p.clone();
+                    let lib = lib.clone();
+                    std::thread::spawn(move || {
+                        push_arbeider(&push_rx, &url, year, &p, &lib, &idx, total_filer, &ev_tx)
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        None
     };
 
     for src in &media {
@@ -1262,22 +1348,35 @@ fn ingest_paths(
                 mappe: if sub == "raw" { "raw" } else { "bilde" },
                 sti: final_path.to_string_lossy().to_string(),
             });
+            // NB: push skjer i arbeidertrådene parallelt med kopieringen
+            let _ = push_tx.send((sub.to_string(), final_path));
         }
-
-        // NB: push skjer i arbeidertråden parallelt med kopieringen
-        let _ = push_tx.send(());
     }
 
-    // Kanalen lukkes: arbeideren tar siste runde og avslutter
+    // Kanalen lukkes: arbeiderne tar siste runder og avslutter
     drop(push_tx);
     let mut uploaded = 0usize;
-    if let Some(handle) = pusher {
-        match handle.join() {
-            Ok((u, f)) => {
-                uploaded = u;
-                failed += f;
+    if let Some(hender) = antall_arbeidere {
+        loop {
+            while let Ok(ev) = ev_rx.try_recv() {
+                on_event(ev);
             }
-            Err(_) => return Err(Error::InvalidResponse("push-tråd krasjet")),
+            if hender.iter().all(|h| h.is_finished()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        while let Ok(ev) = ev_rx.try_recv() {
+            on_event(ev);
+        }
+        for h in hender {
+            match h.join() {
+                Ok((u, f)) => {
+                    uploaded = u;
+                    failed += f;
+                }
+                Err(_) => return Err(Error::InvalidResponse("opplastingstråd krasjet")),
+            }
         }
     }
     if let Some(url) = &cfg.inject_url {

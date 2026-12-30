@@ -444,11 +444,12 @@
 				{#each app.currentFiles as f (f.sti ?? f.name)}
 					<li>
 						<span class="thumb">
-							{#if f.sti}
+							{#if f.sti && !f.thumbFeilet}
 								<img
 									src={`preview://localhost/?sti=${encodeURIComponent(f.sti)}`}
 									alt=""
 									loading="lazy"
+									onerror={() => (f.thumbFeilet = true)}
 								/>
 							{:else}
 								<StatusIkon fremdrift={undefined} busy={erIGang()} />

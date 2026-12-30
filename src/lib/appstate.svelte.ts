@@ -26,6 +26,8 @@ export type FileProgress = {
 		| 'feilet';
 	/** Full sti til filen når den er plassert (til thumbnail). */
 	sti?: string;
+	/** Preview-thumbnailen feilet (vis status-ikon i stedet). */
+	thumbFeilet?: boolean;
 	/** Årsak ved skipped/feilet (vises i draweren). */
 	årsak?: string;
 };

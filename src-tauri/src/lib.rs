@@ -124,7 +124,22 @@ fn preview_protocol(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Resp
         }
         match BIBLIOTEK_ROOT.lock().ok().and_then(|g| g.clone()) {
             Some(rot) => sti.starts_with(&rot),
-            None => false,
+            None => {
+                // Self-heal: roten er husket frst ved frste biblioteks-kall;
+                // les den fra innstillingsfilen s previews virker umiddelbart
+                // etter omstart (import-drawers thumbnails etc.).
+                let d = les_innstillingsfil()
+                    .get("dir")
+                    .and_then(|v| v.as_str())
+                    .map(expand_dir);
+                match d {
+                    Some(rot) if sti.starts_with(&rot) => {
+                        husk_biblioteksrot(&rot.to_string_lossy());
+                        true
+                    }
+                    _ => false,
+                }
+            }
         }
     };
 
@@ -1683,6 +1698,17 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     if handter_agent_run(&args) || handter_push_all_args(&args) {
         return;
+    }
+
+    // Husk biblioteksroten ved oppstart — preview-protokollen (thumbnails)
+    // og bibliotekskall trenger den frste gangen.
+    {
+        let i = les_innstillingsfil();
+        if let Some(d) = i.get("dir").and_then(|v| v.as_str()) {
+            if !d.is_empty() {
+                husk_biblioteksrot(d);
+            }
+        }
     }
 
     // Agent-vedlikehold ved app-oppdatering: hvis LaunchAgenten finnes fra

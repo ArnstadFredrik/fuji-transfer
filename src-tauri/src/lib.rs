@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use fuji_core::{self as fc, SyncConfig, SyncEvent};
 
@@ -890,6 +890,20 @@ async fn bilde_hash(
     .map_err(|e| format!("trådfeil: {e}"))?
 }
 
+/// Splash-skjermen vet ikke når frontend er klar — frontend sier ifra.
+/// Viser hovedvinduet og lukker splash-en.
+#[tauri::command]
+async fn vis_hovedvindu(app: AppHandle) -> Result<(), String> {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+    if let Some(splash) = app.get_webview_window("splash") {
+        let _ = splash.close();
+    }
+    Ok(())
+}
+
 /// POST meta (rating/flag/tags) til serveren.
 #[tauri::command]
 async fn server_meta(
@@ -1315,6 +1329,7 @@ pub fn run() {
             hent_duplikater,
             server_meta,
             bilde_hash,
+            vis_hovedvindu,
             server_roter,
             cancel_sync,
             sync_running,

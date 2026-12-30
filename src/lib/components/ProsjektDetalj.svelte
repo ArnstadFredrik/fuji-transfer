@@ -52,6 +52,11 @@
 	let feiltekst = $state('');
 	/** Preview-filer med ferdig webp i .preview/ — animeres inn etterhvert. */
 	let previewKlar = $state<Set<string>>(new Set());
+	/** Tellerlinje ved Filterbar (som web-appen): flagget = valgt,
+	 * rating −1 = avvist. */
+	const valgteCount = $derived(bilder.filter((b) => b.flag).length);
+	const avvisteCount = $derived(bilder.filter((b) => b.rating === -1).length);
+
 	// Filterbar (kopiert fra bilde-inject)
 	let minRating = $state(0);
 	let flagModus = $state<'alle' | 'flagget' | 'uflagget'>('alle');
@@ -581,6 +586,12 @@
 	{:else}
 		<div class="row verktoy">
 			<Filterbar bind:minRating bind:flagModus bind:visAvviste bind:kunRaw />
+			{#if avvisteCount > 0 || valgteCount > 0}
+				<span class="tellelinje">
+					{#if valgteCount > 0}<span class="valgt-teller">⚑ {valgteCount} valgt</span>{/if}
+					{#if avvisteCount > 0}<span class="avvist-teller">✗ {avvisteCount} avvist</span>{/if}
+				</span>
+			{/if}
 			{#if prosjektOpplast && prosjektOpplast.opplastet < prosjektOpplast.total}
 				<span class="opplast-status" role="status">
 					<LoaderCircleIcon class="snurr" aria-hidden="true" size={12} />
@@ -780,6 +791,21 @@
 		to {
 			opacity: 1;
 		}
+	}
+
+	.tellelinje {
+		display: inline-flex;
+		gap: 0.75rem;
+		font-size: 0.8rem;
+		color: var(--ui-muted-foreground);
+	}
+
+	.tellelinje .valgt-teller {
+		color: var(--ui-primary);
+	}
+
+	.tellelinje .avvist-teller {
+		color: var(--ui-danger, #c0392b);
 	}
 
 	.opplast-status {

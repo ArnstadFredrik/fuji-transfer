@@ -12,11 +12,24 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Fuji Transfer",
         "width": 1080,
         "height": 720,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "visible": false
+      },
+      {
+        "label": "splash",
+        "url": "splash.html",
+        "width": 380,
+        "height": 300,
+        "resizable": false,
+        "decorations": false,
+        "fullscreen": false,
+        "center": true,
+        "skipTaskbar": true
       }
     ],
     "security": {

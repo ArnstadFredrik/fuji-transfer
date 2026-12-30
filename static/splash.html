@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="nb">
+<head>
+	<meta charset="utf-8" />
+	<title>Fuji Transfer</title>
+	<style>
+		* { margin: 0; padding: 0; box-sizing: border-box; }
+		html, body {
+			height: 100%;
+			background: #0f172a;
+			color: #e2e8f0;
+			font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+			display: grid;
+			place-items: center;
+			user-select: none;
+			-webkit-user-select: none;
+		}
+		.kort { display: grid; justify-items: center; gap: 14px; }
+		img.ikon {
+			width: 96px; height: 96px; border-radius: 22px;
+			animation: pulse 1.6s ease-in-out infinite;
+		}
+		.navn { font-size: 17px; font-weight: 600; letter-spacing: 0.02em; }
+		.snurr {
+			width: 18px; height: 18px;
+			border: 2.5px solid #334155;
+			border-top-color: #38bdf8;
+			border-radius: 50%;
+			animation: snurr 0.9s linear infinite;
+		}
+		@keyframes snurr { to { transform: rotate(360deg); } }
+		@keyframes pulse {
+			0%, 100% { transform: scale(1); opacity: 1; }
+			50% { transform: scale(0.96); opacity: 0.9; }
+		}
+	</style>
+</head>
+<body>
+	<div class="kort">
+		<img class="ikon" src="app-ikon.png" alt="" />
+		<div class="navn">Fuji Transfer</div>
+		<div class="snurr" aria-label="Laster"></div>
+	</div>
+</body>
+</html>

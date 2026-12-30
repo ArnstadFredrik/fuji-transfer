@@ -297,6 +297,9 @@ pub struct LokalBilde {
     pub size: u64,
     /// File er bekreftet lastet opp til bilde-inject
     pub uploaded: bool,
+    /// Sidecarens mtime (epoch ms) — siste-vinner-konflikten mot serverens
+    /// meta_endret_ms: nyeste endring vinner.
+    pub meta_mtime_ms: u64,
 }
 
 /// List prosjektets filer fra det lokale biblioteket, med meta fra
@@ -342,6 +345,14 @@ pub fn list_prosjekt_bilder(
                 flag: false,
                 tags: Vec::new(),
             });
+            // Sidecarens mtime — siste-vinner-konflikten mot serverens
+            // meta_endret_ms (nyeste endring vinner).
+            let meta_mtime_ms = std::fs::metadata(crate::sidecar::sidecar_path(&path))
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
             let uploaded = uploaded_map
                 .as_ref()
                 .and_then(|m| m.get(&name))
@@ -356,6 +367,7 @@ pub fn list_prosjekt_bilder(
                 tags: meta.tags,
                 size,
                 uploaded,
+                meta_mtime_ms,
             });
         }
     }

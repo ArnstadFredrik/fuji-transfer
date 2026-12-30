@@ -1118,27 +1118,9 @@ pub fn fjern_bakgrunnsjobb() {
 /// så aldrige overlapper).
 pub fn sett_bakgrunnsjobb(dir: &Path, inject_url: &str) -> Result<(), String> {
     let bin = std::env::current_exe().map_err(|e| e.to_string())?;
+    // Gammelt bash-skript (forrige oppsett) ryddes bort
     let skript = hjem().join(AGENT_SKRIPT);
-    std::fs::create_dir_all(skript.parent().unwrap()).map_err(|e| e.to_string())?;
-
-    let skript_innhold = format!(
-        "#!/bin/bash\n\
-         # Bakgrunnsopplasting: pusher uopplastede filer til bilde-inject.\n\
-         # Hopper over hvis appen kjorer (app og jobb skal ikke presse samtidig).\n\
-         pgrep -x fuji-transfer >/dev/null 2>&1 && exit 0\n\
-         # mkdir-las (portabel lock — macOS har ikke flock(1))\n\
-         LAS=\"$HOME/.fuji-transfer/push-all.lock\"\n\
-         mkdir \"$LAS\" 2>/dev/null || exit 0\n\
-         trap 'rmdir \"$LAS\" 2>/dev/null' EXIT\n\
-         exec '{bin}' --push-all\n",
-        bin = bin.to_string_lossy(),
-    );
-    std::fs::write(&skript, skript_innhold).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(&skript, std::fs::Permissions::from_mode(0o755));
-    }
+    let _ = std::fs::remove_file(&skript);
 
     let plist = agent_plist_sti();
     if let Some(parent) = plist.parent() {
@@ -1151,10 +1133,11 @@ pub fn sett_bakgrunnsjobb(dir: &Path, inject_url: &str) -> Result<(), String> {
          <plist version=\"1.0\">\n\
          <dict>\n\
          \t<key>Label</key><string>{label}</string>\n\
+         \t<key>Program</key><string>{bin}</string>\n\
          \t<key>ProgramArguments</key>\n\
          \t<array>\n\
-         \t\t<string>/bin/bash</string>\n\
-         \t\t<string>{skript}</string>\n\
+         \t\t<string>{navn}</string>\n\
+         \t\t<string>--agent-run</string>\n\
          \t</array>\n\
          \t<key>StartInterval</key><integer>300</integer>\n\
          \t<key>RunAtLoad</key><false/>\n\
@@ -1163,7 +1146,10 @@ pub fn sett_bakgrunnsjobb(dir: &Path, inject_url: &str) -> Result<(), String> {
          </dict>\n\
          </plist>\n",
         label = AGENT_LABEL,
-        skript = skript.to_string_lossy(),
+        bin = bin.to_string_lossy(),
+        // argv[0]: prosessnavnet i Aktivitetskontroll/Innstillinger blir
+        // appnavnet, ikke "bash" (Program er den kjrbare filen).
+        navn = "Fuji Transfer",
         logg = logg.to_string_lossy(),
     );
     std::fs::write(&plist, plist_innhold).map_err(|e| e.to_string())?;
@@ -1295,7 +1281,7 @@ pub fn run() {
     // Bakgrunnsjobben kjører samme binær headless: `fuji-transfer --push-all
     // <dir> <url>` pusher alle uopplastede filer og avslutter uten GUI.
     let args: Vec<String> = std::env::args().collect();
-    if handter_push_all_args(&args) {
+    if handter_agent_run(&args) || handter_push_all_args(&args) {
         return;
     }
 

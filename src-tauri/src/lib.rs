@@ -690,7 +690,24 @@ fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, S
         .map_err(|e| e.to_string())?;
     let mut ut = Vec::new();
     for (ar, navn, on_server, lokal_sti) in rader {
-        let har_lokal = lokal_sti.as_deref().map(|s| !s.is_empty()).unwrap_or(false);
+        // lokal_sti valideres mot NVRENDE biblioteksrot: etter bytte/omdping
+        // er den gamle stien foreldet — da er lokal kopi borte (db-nullstilles)
+        // og prosjektet vises fra serveren.
+        let sti_gyldig = lokal_sti
+            .as_deref()
+            .map(|s| {
+                !s.is_empty()
+                    && std::fs::metadata(s).map(|m| m.is_dir()).unwrap_or(false)
+                    && Path::new(s).starts_with(&library_root)
+            })
+            .unwrap_or(false);
+        if lokal_sti.is_some() && !sti_gyldig {
+            let _ = db.execute(
+                "UPDATE prosjekt SET lokal_sti = NULL WHERE ar = ?1 AND navn = ?2",
+                rusqlite::params![ar, navn],
+            );
+        }
+        let har_lokal = sti_gyldig;
         let (files, bytes, opplastede): (i64, i64, i64) = db
             .query_row(
                 "SELECT COUNT(*), COALESCE(SUM(size), 0),
@@ -703,11 +720,12 @@ fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, S
         ut.push(fc::ProjectInfo {
             year: ar as u32,
             name: navn,
-            files: files as usize,
-            bytes: bytes as u64,
+            // Uten gyldig lokal kopi er filene kun p serveren
+            files: if har_lokal { files as usize } else { 0 },
+            bytes: if har_lokal { bytes as u64 } else { 0 },
             uploaded: opplastede as usize,
             uploaded_at: None,
-            on_server: on_server == 1 || har_lokal && files > 0,
+            on_server: on_server == 1,
         });
     }
     Ok(ut)

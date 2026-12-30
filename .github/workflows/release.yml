@@ -58,7 +58,7 @@ jobs:
 
       - name: Pakk APP-en (for dra-til-Programmer)
         run: |
-          cd src-tauri/target/release/bundle/macos
+          cd target/release/bundle/macos
           zip -qry "Fuji-Transfer_${GITHUB_REF_NAME#v}_aarch64.zip" "Fuji Transfer.app"
 
       - name: Release
@@ -68,5 +68,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
-            src-tauri/target/release/bundle/dmg/*.dmg \
-            src-tauri/target/release/bundle/macos/*.zip
+            target/release/bundle/dmg/*.dmg \
+            target/release/bundle/macos/*.zip

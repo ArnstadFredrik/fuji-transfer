@@ -9,8 +9,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP_NAVN="Fuji Transfer"
-APP_BUNDLE="src-tauri/target/release/bundle/macos/${APP_NAVN}.app"
-DMG="src-tauri/target/release/bundle/dmg/${APP_NAVN}.dmg"
+# Workspace-bygg legger bundlen i repo-rot/target/; src-tauri-target er
+# fallback for oppsett uten rot-workspace.
+APP_BUNDLE="target/release/bundle/macos/${APP_NAVN}.app"
+[ -d "$APP_BUNDLE" ] || APP_BUNDLE="src-tauri/target/release/bundle/macos/${APP_NAVN}.app"
+DMG="target/release/bundle/dmg/${APP_NAVN}.dmg"
 MAAL="/Applications/${APP_NAVN}.app"
 
 # .env (NPM_TOKEN for den private bilde-ui-pakken)

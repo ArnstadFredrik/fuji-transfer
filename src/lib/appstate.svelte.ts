@@ -1,6 +1,6 @@
 // Delt app-tilstand for alle faner (Svelte 5 runes).
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, Channel } from '@tauri-apps/api/core';
 
 export type Phase =
 	| 'idle'
@@ -213,6 +213,46 @@ export function matcher(navn: string, aar: number, sokt: string): boolean {
 		return true;
 	};
 	return n.includes(sokt2) || a.includes(sokt2) || subsekvens(n) || subsekvens(a);
+}
+
+/** Prediktiv server-meta-cache (hover-forbereder): nøkkel «år/navn» →
+ * bilder + hentet-tidspunkt. Svelte 5-proxyer det dypere nivået, så
+ * mutasjon av hentet/bilder er reaktiv. */
+export const serverMetaCache = $state<{
+	[nokkel: string]: { hentet: number; bilder: Bilde[] };
+}>({});
+
+/** Cache-hits ferskere enn dette anses som aktuelle (ms). */
+export const META_CACHE_FERSK_MS = 20_000;
+
+/**
+ * Prediktiv forhåndshenting: henter serverens per-bilde-meta (status, ikke
+ * bildeinnhold) og cacher den. Kalles ved hover i prosjektoversikten, så
+ * prosjekt-åpningen har fersk status klar uten ekstra tur.
+ */
+export async function forberedServerMeta(
+	injectUrl: string,
+	year: number,
+	name: string
+): Promise<void> {
+	if (!injectUrl.trim()) return;
+	const nokkel = `${year}/${name}`;
+	if (
+		serverMetaCache[nokkel] &&
+		Date.now() - serverMetaCache[nokkel].hentet < META_CACHE_FERSK_MS
+	) {
+		return; // fersk nok
+	}
+	const bilder: Bilde[] = [];
+	const kanal = new Channel<Bilde>();
+	kanal.onmessage = (b) => bilder.push(b);
+	await invoke<number>('hent_server_bilder', {
+		injectUrl,
+		year,
+		project: name,
+		onBilde: kanal
+	});
+	serverMetaCache[nokkel] = { hentet: Date.now(), bilder };
 }
 
 export function erOnline(): boolean {

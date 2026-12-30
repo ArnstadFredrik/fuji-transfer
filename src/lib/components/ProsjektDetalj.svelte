@@ -16,6 +16,8 @@
 		addLog,
 		avsluttJobb,
 		erOnline,
+		serverMetaCache,
+		META_CACHE_FERSK_MS,
 		prosjektUrl,
 		opplastStatus,
 		startJobb,
@@ -108,44 +110,59 @@
 	/** Server-endringer på åpent prosjekt hentes periodisk: rating/flagg/
 	 * tags/duplikat fra web-appen (eller andre klienter) merker radene her
 	 * — uten å rive grid-et. Nye bilder (server-only) legges til fortløpende. */
+	/** Merge én server-rade inn i visningen — kun STATUS, src røres ikke
+	 * (lokale previews forblir lokale; server-only henter webp lazy). */
+	function mergeServerMeta(b: Bilde) {
+		const eksisterende = bilder.find((x) => nokkel(x) === nokkel(b));
+		if (eksisterende) {
+			// NYEST VINNER: serverens meta_endret_ms mot lokal sidecar-mtime
+			// (meta_endret_ms på raden). En eldre lokal endring som ennå ikke
+			// er sendt, overskriver ikke en nyere web-app-endring — serverens
+			// verdier hentes inn i stedet.
+			const serverTid = b.meta_endret_ms ?? 0;
+			const lokalTid = eksisterende.meta_endret_ms ?? 0;
+			if (serverTid > lokalTid) {
+				eksisterende.rating = b.rating;
+				eksisterende.flag = b.flag;
+				eksisterende.tags = b.tags;
+				eksisterende.meta_endret_ms = serverTid;
+			}
+			if (b.duplikatAv && !eksisterende.duplikatAv) {
+				eksisterende.duplikatAv = b.duplikatAv;
+			}
+		} else if (bildeFinnesIkkeLokalt(b)) {
+			bilder.push({
+				file: b.file,
+				subfolder: b.subfolder,
+				raw: b.raw,
+				rating: b.rating,
+				flag: b.flag,
+				tags: b.tags,
+				rotasjon: b.rotasjon ?? 0,
+				src: serverPreviewUrl(b),
+				duplikatAv: b.duplikatAv ?? null,
+				kilde: 'server',
+				opplastet: true,
+				meta_endret_ms: b.meta_endret_ms ?? 0
+			});
+		}
+	}
+
 	function synkMetaFraServer() {
 		if (!app.detalj || !erOnline()) return;
+		const cacheNokkel = `${app.detalj.year}/${app.detalj.name}`;
+		const cachet = serverMetaCache[cacheNokkel];
+		if (cachet && Date.now() - cachet.hentet < META_CACHE_FERSK_MS) {
+			// Hover-forberedt (eller fersk poll): merge uten ekstra nettverks-tur
+			for (const b of cachet.bilder) mergeServerMeta(b);
+			return;
+		}
 		const kanal = new Channel<Bilde>();
 		kanal.onmessage = (b) => {
-			const nokkel = `${b.subfolder}/${b.file}`;
-			const eksisterende = bilder.find((x) => nokkel === `${x.subfolder}/${x.file}`);
-			if (eksisterende) {
-				// NYEST VINNER: serverens meta_endret_ms mot lokal sidecar-mtime
-				// (meta_endret_ms på raden). En eldre lokal endring som ennå ikke
-				// er sendt, overskriver ikke en nyere web-app-endring — serverens
-				// verdier hentes inn i stedet.
-				const serverTid = b.meta_endret_ms ?? 0;
-				const lokalTid = eksisterende.meta_endret_ms ?? 0;
-				if (serverTid > lokalTid) {
-					eksisterende.rating = b.rating;
-					eksisterende.flag = b.flag;
-					eksisterende.tags = b.tags;
-					eksisterende.meta_endret_ms = serverTid;
-				}
-				if (b.duplikatAv && !eksisterende.duplikatAv) {
-					eksisterende.duplikatAv = b.duplikatAv;
-				}
-			} else if (bildeFinnesIkkeLokalt(b)) {
-				bilder.push({
-					file: b.file,
-					subfolder: b.subfolder,
-					raw: b.raw,
-					rating: b.rating,
-					flag: b.flag,
-					tags: b.tags,
-					rotasjon: b.rotasjon ?? 0,
-					src: serverPreviewUrl(b),
-					duplikatAv: b.duplikatAv ?? null,
-					kilde: 'server',
-					opplastet: true,
-					meta_endret_ms: b.meta_endret_ms ?? 0
-				});
-			}
+			mergeServerMeta(b);
+			// Hold cache fersk mens strømmen kommer (samme data, kun meta)
+			if (!serverMetaCache[cacheNokkel]) serverMetaCache[cacheNokkel] = { hentet: Date.now(), bilder: [] };
+			serverMetaCache[cacheNokkel].bilder.push(b);
 		};
 		invoke<number>('hent_server_bilder', {
 			injectUrl: app.injectUrl,
@@ -292,6 +309,9 @@
 				// Previews genereres async i bakgrunnen — kortene animerer inn
 				// efterhvert som webp-filene blir klare
 				genererPreviewsBakgrunn();
+				// Serverens vurderinger (web-app-flagging osv.) hentes umiddelbart —
+				// ikke vent 30 s på første poll. Nyest vinner per bilde.
+				if (erOnline()) synkMetaFraServer();
 				// Server-bilder som ikke ligger lokalt (og duplikat-info) hentes
 				// async i bakgrunnen og legges til fortløpende
 				if (app.detalj.onServer && erOnline()) {

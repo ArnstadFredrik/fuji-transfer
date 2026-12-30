@@ -3,7 +3,7 @@
 	import { Input } from '@ui-sdk/svelte/input';
 	import { ArSGruppe, Tomt } from '@arnstadfredrik/bilde-ui';
 	import { invoke, Channel } from '@tauri-apps/api/core';
-	import { app, fmtSize, matcher, type ProjectInfo } from '../appstate.svelte';
+	import { app, fmtSize, matcher, erOnline, forberedServerMeta, type ProjectInfo } from '../appstate.svelte';
 
 	let sok = $state('');
 	let bareLokale = $state(false);
@@ -57,6 +57,12 @@
 	const forberedt = new Set<string>();
 
 	function forberedPreviews(rad: Rad) {
+		// Prediktiv status-henting: serverens per-bilde-meta (kun status,
+		// ingen bildeinnhold) cacher ved hover — prosjekt-åpningen har
+		// ferske vurderinger klar uten ekstra nettverks-tur.
+		if (rad.onServer && erOnline()) {
+			forberedServerMeta(app.injectUrl, rad.year, rad.name).catch(() => {});
+		}
 		// Lokale prosjekter: generer previews NÅ, så galleriet er klart
 		// når prosjektet åpnes. Ikonisk: fire-and-forget, ingen visning.
 		if (!rad.lokal || forberedt.has(`${rad.year}/${rad.name}`)) return;

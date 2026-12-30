@@ -20,7 +20,7 @@ Last ned `Fuji-Transfer_<versjon>_aarch64.dmg` fra
 appen i Programmer — eller bygg og installer selv:
 
 ```bash
-sh scripts/installer-mac.sh
+npm run app:mac:install
 ```
 
 ## Utvikling

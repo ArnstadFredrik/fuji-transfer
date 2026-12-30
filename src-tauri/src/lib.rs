@@ -592,18 +592,47 @@ fn push_all_pending(app: AppHandle, dir: String, inject_url: String) -> Result<(
 }
 
 #[tauri::command]
-fn refresh_tree(app: AppHandle, dir: String, inject_url: String) -> Result<usize, String> {
+fn refresh_tree(app: AppHandle, _dir: String, inject_url: String) -> Result<usize, String> {
     let _ = app;
-    let library_root = expand_dir(&dir);
-    let n = fc::refresh_server_tree(&library_root, &inject_url, &|_| {}).map_err(|e| e.to_string())?;
-    // Cache server-treet i katalogen (overlever biblioteksomdping)
-    let state = fc::load_state(&library_root);
-    if let Some(tree) = &state.server_tree {
+    // Hent live og cache KUN i katalogen — aldri state.json i biblioteket
+    // (treet skal overleve biblioteksomdping/-sletting).
+    let inject = inject_url;
+    tauri::async_runtime::spawn_blocking(move || {
+        let url = format!(
+            "{}/api/prosjekter",
+            inject.trim_end_matches('/')
+        );
+        let resp = ureq::get(&url)
+            .timeout(std::time::Duration::from_secs(20))
+            .call()
+            .map_err(|e| format!("kunne ikke naa serveren: {e}"))?;
+        if resp.status() != 200 {
+            return Err(format!("serveren svarte {}", resp.status()));
+        }
+        let v: serde_json::Value =
+            resp.into_json().map_err(|e| format!("ugyldig respons: {e}"))?;
+        let mut projects = Vec::new();
+        if let Some(list) = v["projects"].as_array() {
+            for p in list {
+                projects.push(fc::ServerTreeEntry {
+                    year: p["year"].as_u64().unwrap_or(0) as u32,
+                    name: p["name"].as_str().unwrap_or("").to_string(),
+                    image_count: p["imageCount"].as_u64(),
+                });
+            }
+        }
+        let count = projects.len();
+        let tree = fc::ServerTree {
+            fetched_at: now_secs(),
+            projects,
+        };
         let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
-        let json = serde_json::to_string(tree).map_err(|e| e.to_string())?;
+        let json = serde_json::to_string(&tree).map_err(|e| e.to_string())?;
         fc::katalog::lagre_server_tre(&db, tree.fetched_at as i64, &json)?;
-    }
-    Ok(n)
+        Ok(count)
+    })
+    .await
+    .map_err(|e| format!("trdfeil: {e}"))?
 }
 
 #[tauri::command]
@@ -1352,6 +1381,13 @@ async fn hent_opplasting_status(dir: String) -> Result<Vec<OpplastStatus>, Strin
     })
     .await
     .map_err(|e| format!("trådfeil: {e}"))?
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn now_ms() -> i64 {

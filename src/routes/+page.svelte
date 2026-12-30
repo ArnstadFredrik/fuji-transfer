@@ -6,6 +6,7 @@
 		addLog,
 		startJobb,
 		avsluttJobb,
+		erOnline,
 		type SyncEvent
 	} from '#lib/appstate.svelte';
 	import ImportTab from '#lib/components/ImportTab.svelte';
@@ -166,6 +167,10 @@
 
 	async function loadServerTree() {
 		if (!app.dir) return;
+		// Online: hent live frst (cacher i katalogen), les s fra db
+		if (erOnline()) {
+			await invoke('refresh_tree', { dir: app.dir, injectUrl: app.injectUrl }).catch(() => {});
+		}
 		try {
 			const tree = await invoke<{
 				fetchedAt: number;

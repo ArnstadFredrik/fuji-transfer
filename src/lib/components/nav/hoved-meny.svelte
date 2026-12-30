@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { HovedMeny, JobbMeny, type JobbMenyRad, type MenyPunkt } from '@arnstadfredrik/bilde-ui';
-	import { app } from '#lib/appstate.svelte';
-	import { FolderOpenIcon, HardDriveIcon, SettingsIcon, UploadIcon } from '@lucide/svelte';
+	import { app, erOnline } from '#lib/appstate.svelte';
+	import { FolderOpenIcon, HardDriveIcon, ServerIcon, SettingsIcon, UploadIcon } from '@lucide/svelte';
 
 	const punkter: MenyPunkt[] = [
 		{ nokkel: 'import', tekst: 'Import', ikon: UploadIcon },
@@ -41,9 +41,20 @@
 
 <HovedMeny {punkter} {erAktiv} onVelg={velg}>
 	{#snippet hoyre()}
-			<span class="kilde">
+			<span
+				class="kilde"
+				title={app.dir || 'velg biblioteksrot'}
+				aria-label={app.dir ? `Bibliotek: ${app.dir}` : 'velg biblioteksrot'}
+			>
 				<HardDriveIcon aria-hidden="true" size={14} />
-				<span>{app.dir || 'velg biblioteksrot'}</span>
+			</span>
+			<span class="modus" title={erOnline() ? `Online · ${app.injectUrl}` : 'Offline — ingen server lagret'}>
+				{#if erOnline()}
+					<ServerIcon aria-hidden="true" size={14} />
+					<span class="prikk" aria-hidden="true"></span>
+				{:else}
+					<span class="prikk av" aria-hidden="true"></span>
+				{/if}
 			</span>
 			<JobbMeny jobber={rader} tittel="Opplastingsjobber" tomTekst="Ingen opplastingsjobber ennå." />
 	{/snippet}
@@ -53,20 +64,29 @@
 	.kilde {
 		display: flex;
 		align-items: center;
-		gap: 0.3rem;
-		font-size: 0.8rem;
 		color: var(--ui-muted-foreground);
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 		flex: none;
+		cursor: default;
 	}
 
-	/* Smal skjerm: bare ikonet, banen tar plassen fra jobbmenyen */
-	@media (max-width: 52rem) {
-		.kilde span {
-			display: none;
-		}
+	.modus {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: var(--ui-muted-foreground);
+		flex: none;
+		cursor: default;
+	}
+
+	.prikk {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: #2e9e5b;
+	}
+
+	.prikk.av {
+		background: var(--ui-muted-foreground);
+		opacity: 0.6;
 	}
 </style>

@@ -113,9 +113,6 @@
 			{bareLokale ? 'Viser bare lokale' : `${kunLokale} bare lokalt`}
 		</button>
 	{/if}
-	<span class="modus" data-online={erOnline()} title={erOnline() ? `Online · ${app.injectUrl}` : 'Offline — ingen server lagret'}>
-			{erOnline() ? 'Online' : 'Offline'}
-		</span>
 	<div class="sokelinje">
 		<SearchIcon class="sok-ikon" aria-hidden="true" />
 		<Input

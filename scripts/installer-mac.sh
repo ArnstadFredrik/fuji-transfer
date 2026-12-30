@@ -27,6 +27,8 @@ fi
 # (npm run app:mac:install -- --force)
 if [ ! -d "$APP_BUNDLE" ] || [ "${1:-}" = "--force" ] || [ "${FORCE:-}" = "1" ]; then
 	echo "Bygger release-bundle (tar noen minutter frste gang)..."
+	# Byggnummer (dato + klokkeslett) vises i innstillingene for lokal bygg
+	export VITE_BYGG_NR="$(date +%Y%m%d.%H%M)"
 	npm run tauri build
 else
 	echo "Fant eksisterende bundle: $APP_BUNDLE (bruk --force for  bygge p nytt)"

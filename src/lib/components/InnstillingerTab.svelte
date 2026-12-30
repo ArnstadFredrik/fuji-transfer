@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
+	import { getVersion } from '@tauri-apps/api/app';
 	import { CameraIcon, CopyIcon, FolderOpenIcon, HardDriveIcon, ListIcon } from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Checkbox } from '@ui-sdk/svelte/checkbox';
@@ -17,6 +18,13 @@
 		startOpplastPolling,
 		stoppOpplastPolling
 	} from '../appstate.svelte';
+
+	/** Versjon (fra tauri.conf, settes fra tag i CI) + byggnummer
+	 * (dato + klokkeslett, satt KUN ved lokal installasjon via
+	 * installer-mac.sh — release-bygg viser ikke byggraden). */
+	let versjon = $state('');
+	let bygg = $state(import.meta.env.VITE_BYGG_NR ?? '');
+	getVersion().then((v) => (versjon = v)).catch(() => {});
 
 	const sider: Innstillingsside[] = [
 		{ nokkel: 'server', tekst: 'Server', ikon: HardDriveIcon },
@@ -262,6 +270,9 @@
 				<p class="hint">Ingen opplastingsjobber ennå.</p>
 			{/if}
 		</Kort>
+		{#if bygg}
+			<p class="versjonsrad">Versjon {versjon || '0.0.1'} · bygg {bygg}</p>
+		{/if}
 		<Kort tittel="Serverens bakgrunnsjobber">
 			<div class="row">
 				<Button
@@ -504,5 +515,10 @@
 	:global(button.liten) {
 		font-size: 0.85rem;
 		padding: 0.3rem 0.8rem;
+	}
+	.versjonsrad {
+		font-size: 0.8rem;
+		color: var(--ui-muted-foreground);
+		font-variant-numeric: tabular-nums;
 	}
 </style>

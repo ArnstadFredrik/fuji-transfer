@@ -1116,7 +1116,7 @@ pub fn fjern_bakgrunnsjobb() {
 /// Sett opp LaunchAgent som kjører `--push-all` hvert 5. minutt når appen
 /// er lukket (skriptet hopper over når appen kjører, og bruker mkdir-lås
 /// så aldrige overlapper).
-pub fn sett_bakgrunnsjobb(dir: &Path, inject_url: &str) -> Result<(), String> {
+pub fn sett_bakgrunnsjobb(_dir: &Path, _inject_url: &str) -> Result<(), String> {
     let bin = std::env::current_exe().map_err(|e| e.to_string())?;
     // Gammelt bash-skript (forrige oppsett) ryddes bort
     let skript = hjem().join(AGENT_SKRIPT);
@@ -1186,6 +1186,44 @@ fn sett_bakgrunnsjobb_cmd(enabled: bool, dir: String, inject_url: String) -> Res
 #[tauri::command]
 fn bakgrunnsjobb_aktiv() -> bool {
     agent_plist_sti().exists()
+}
+
+/// Håndter `--agent-run` (LaunchAgenten): hopper over hvis appen kjører,
+/// tar mkdir-låsen (tilsvarer det gamle bash-skriptet) og pusher.
+/// Returner true hvis programmet skal avslutte uten å starte GUI-et.
+fn handter_agent_run(args: &[String]) -> bool {
+    if args.len() < 2 || args[1] != "--agent-run" {
+        return false;
+    }
+    // Appen og agenten skal ikke presse samtidig
+    if std::process::Command::new("pgrep")
+        .args(["-x", "fuji-transfer"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
+        return true; // appen kjører — ingenting å gjøre
+    }
+    // mkdir-lås (macOS har ikke flock(1)); fjernes når prosessen slutter
+    let las = hjem().join(".fuji-transfer/push-all.lock");
+    std::fs::create_dir_all(las.parent().unwrap()).ok();
+    if std::fs::create_dir(&las).is_err() {
+        return true; // en annen agent-runde kjører
+    }
+    struct Las(PathBuf);
+    impl Drop for Las {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+    let _vakt = Las(las);
+
+    // send videre til push-all-flyten med samme argument-liste
+    let push_args: Vec<String> = std::iter::once("--push-all".to_string())
+        .chain(args.iter().skip(2).cloned())
+        .collect();
+    let _ = handter_push_all_args(&push_args);
+    true
 }
 
 /// Håndter `--push-all` (bakgrunnsjobben): push alle uopplastede filer og

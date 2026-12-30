@@ -350,7 +350,7 @@ pub fn push_single_file(
     });
     let boundary = "----fujitransfer-7f3a9c2b1d";
     let mut prelude = Vec::with_capacity(1024);
-    let mut part = |b: &mut Vec<u8>, field: &str, value: &str| {
+    let part = |b: &mut Vec<u8>, field: &str, value: &str| {
         b.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         b.extend_from_slice(
             format!("Content-Disposition: form-data; name=\"{field}\"\r\n\r\n").as_bytes(),

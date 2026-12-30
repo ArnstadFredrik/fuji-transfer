@@ -969,6 +969,33 @@ fn hent_server_hashes(
     Ok(ut)
 }
 
+fn skriv_slett_rapport(
+    year: u32,
+    project: &str,
+    antall_lokale: usize,
+    rapport: &[String],
+    mismatch: usize,
+) -> Result<serde_json::Value, String> {
+    let logg_sti = slett_logg_sti();
+    std::fs::create_dir_all(logg_sti.parent().unwrap()).ok();
+    let innhold = format!(
+        "Sletting av lokal kopi avbrutt {}\nProsjekt: {}/{}\nLokale filer: {}\nMismatch: {}\n\n{}\n",
+        tid_kort(),
+        year,
+        project,
+        antall_lokale,
+        mismatch,
+        rapport.join("\n")
+    );
+    std::fs::write(&logg_sti, innhold)
+        .map_err(|e| format!("kunne ikke skrive rapport: {e}"))?;
+    Ok(serde_json::json!({
+        "slettet": false,
+        "rapport": logg_sti.to_string_lossy(),
+        "mismatch": mismatch
+    }))
+}
+
 fn slett_logg_sti() -> PathBuf {
     hjem()
         .join(".fuji-transfer/logs")
@@ -1037,7 +1064,6 @@ fn slett_lokal_kopi_sync(
     year: u32,
     project: &str,
 ) -> Result<serde_json::Value, String> {
-    let mut rapport: Vec<String> = Vec::new();
 
     // 1) Samle lokale bildefiler (raw/bilde, ikke sidecar)
     let mut lokale: Vec<(String, String, PathBuf)> = Vec::new();
@@ -1071,50 +1097,28 @@ fn slett_lokal_kopi_sync(
         server_kart.insert((sub, file), hash);
     }
 
-    // 3) Sammenlign hver lokal fil mot serverens hash
-    let mut mismatch = 0usize;
-    for (sub, file, sti) in &lokale {
-        let server_hash = server_kart
-            .get(&(sub.clone(), file.clone()))
-            .and_then(|h| h.clone());
-        let Some(server_hash) = server_hash else {
-            rapport.push(format!("MISMATCH {sub}/{file}: finnes ikke p serveren"));
-            mismatch += 1;
-            continue;
-        };
-        match fc::sha256_fil(sti) {
-            Ok(l) if l != server_hash => {
-                rapport.push(format!("MISMATCH {sub}/{file}: lokal og server-hash er ulike"));
-                mismatch += 1;
-            }
-            Ok(_) => {}
-            Err(e) => {
-                rapport.push(format!("FEIL {sub}/{file}: kunne ikke lese filen ({e})"));
-                mismatch += 1;
-            }
+    // 3) Sammenlign hver lokal fil mot serverens hash (fuji-core::slett)
+    let lokale_filer: Vec<fc::slett::LokalFil> = lokale
+        .iter()
+        .map(|(sub, file, sti)| fc::slett::LokalFil {
+            subfolder: sub.clone(),
+            fil: file.clone(),
+            hash: fc::sha256_fil(sti).ok(),
+        })
+        .collect();
+    let server_filer: Vec<fc::slett::ServerFil> = server
+        .iter()
+        .map(|(sub, file, hash)| (sub.clone(), file.clone(), hash.clone()))
+        .collect();
+    match fc::slett::vurder_sletting(&lokale_filer, &server_filer) {
+        fc::slett::SlettKonklusjon::FullMatch => {}
+        fc::slett::SlettKonklusjon::Avbrutt(rapport, mismatch) => {
+            eprintln!("slett: {} avvik", mismatch);
+            return skriv_slett_rapport(year, project, lokale.len(), &rapport, mismatch);
         }
     }
 
-    // 4) Mismatch -> ingenting slettes; rapport i loggfil
-    if mismatch > 0 {
-        let logg_sti = slett_logg_sti();
-        std::fs::create_dir_all(logg_sti.parent().unwrap()).ok();
-        let innhold = format!(
-            "Sletting av lokal kopi avbrutt {}\nProsjekt: {}/{}\nLokale filer: {}\nMismatch: {}\n\n{}\n",
-            tid_kort(),
-            year,
-            project,
-            lokale.len(),
-            mismatch,
-            rapport.join("\n")
-        );
-        std::fs::write(&logg_sti, innhold).map_err(|e| format!("kunne ikke skrive rapport: {e}"))?;
-        return Ok(serde_json::json!({
-            "slettet": false,
-            "rapport": logg_sti.to_string_lossy(),
-            "mismatch": mismatch
-        }));
-    }
+    // (mismatch-tilfellet returneres rett fra vurder_sletting over)
 
     // 5) Full match: prosjektmappen til papirkurven via Finder
     papirkurv_via_finder(prosjekt_sti)?;

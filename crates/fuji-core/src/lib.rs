@@ -16,6 +16,7 @@ pub mod hash;
 pub mod katalog;
 pub mod preview;
 pub mod rrdata;
+pub mod slett;
 pub mod sidecar;
 pub mod sync;
 pub use ar::{year_from_file, year_from_mtime, year_from_ptp_date, year_from_unix};

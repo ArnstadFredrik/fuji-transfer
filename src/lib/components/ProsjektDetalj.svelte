@@ -102,6 +102,36 @@
 			: null
 	);
 
+	/** Slett-lokal-kopi-flyten (fase 3): modal + rapport. */
+	let slettApen = $state(false);
+	let sletter = $state(false);
+	let slettRapport = $state('');
+
+	async function slettLokalKopi() {
+		if (!app.detalj || sletter) return;
+		sletter = true;
+		slettRapport = '';
+		try {
+			const r = await invoke<{ slettet: boolean; rapport?: string; mismatch?: number; antall?: number }>(
+				'slett_lokal_kopi',
+				{ dir: app.dir, year: app.detalj.year, project: app.detalj.name }
+			);
+			if (r.slettet) {
+				addLog(`Lokal kopi slettet (${r.antall ?? 0} filer) — prosjektet vises fra serveren.`);
+				slettApen = false;
+				await hentBilder();
+			} else {
+				slettRapport = r.rapport ?? '';
+				slettApen = false;
+				addLog(`Sletting avbrutt: ${r.mismatch ?? '?'} mismatch — rapport i logg.`);
+			}
+		} catch (e) {
+			addLog(`Sletting feilet: ${e}`);
+		} finally {
+			sletter = false;
+		}
+	}
+
 	/** Synkroniseringsstatus for meta/sidecarer: 'alle' = ingen lokale
 	 * endringer som venter, 'synkroniserer' = sender/mottar nå. */
 	let synkStatus = $state<'alle' | 'synkroniserer'>('alle');
@@ -589,6 +619,11 @@
 			{#if bilderKilde === 'server'}
 				<span class="kilde-merke" title="Ingen lokal kopi — bildene vises fra serveren">Fra serveren</span>
 			{/if}
+			{#if app.detalj?.onServer && erOnline() && lokalKopi}
+				<Button class="liten fare" onclick={() => (slettApen = true)} disabled={sletter}>
+					Slett lokal kopi
+				</Button>
+			{/if}
 			{#if avvisteCount > 0 || valgteCount > 0}
 				<span class="tellelinje">
 					{#if valgteCount > 0}<span class="valgt-teller">⚑ {valgteCount} valgt</span>{/if}
@@ -656,6 +691,37 @@
 </div>
 
 <!-- Storvisning: navigering og hurtigtaster som bilde-inject -->
+{#if slettRapport}
+	<div class="slett-rapport" role="alert">
+		<span>Sletting avbrutt — mismatch mellom lokale filer og serveren. Ingenting er slettet.</span>
+		<Button class="liten" onclick={() => invoke('apne_i_finder', { sti: slettRapport })}>
+			Åpne logg
+		</Button>
+		<button class="lukk" onclick={() => (slettRapport = '')} aria-label="Lukk">✕</button>
+	</div>
+{/if}
+
+{#if slettApen}
+	<Dialog bind:open={slettApen}>
+		<DialogBackdrop />
+		<DialogContent>
+			<DialogTitle>Slett lokal kopi?</DialogTitle>
+			<p class="slett-tekst">
+				Alle lokale filer i dette prosjektet flyttes til papirkurven
+				(gjenopprettbar). Server-kopien beholder bildene og vurderingene.
+				Før sletting verifiseres <strong>hver fil</strong> med SHA-256 mot
+				serveren — ved mismatch eller utilgjengelig server slettes ingenting.
+			</p>
+			<div class="slett-knapper">
+				<Button class="liten" onclick={() => (slettApen = false)}>Avbryt</Button>
+				<Button class="liten" onclick={slettLokalKopi} disabled={sletter}>
+					{sletter ? 'Sjekker og sletter …' : 'Bekreft sletting'}
+				</Button>
+			</div>
+		</DialogContent>
+	</Dialog>
+{/if}
+
 <Dialog bind:open={viewerApen} closeOnOutsidePress={false}>
 	<DialogBackdrop />
 	<DialogContent class="storvisning">
@@ -794,6 +860,35 @@
 		to {
 			opacity: 1;
 		}
+	}
+
+	.slett-rapport {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 0.6rem 0.8rem;
+		border-radius: 0.6rem;
+		background: color-mix(in srgb, #c0392b 14%, transparent);
+		font-size: 0.85rem;
+	}
+
+	.slett-rapport .lukk {
+		margin-left: auto;
+		background: none;
+		border: none;
+		cursor: pointer;
+		color: inherit;
+	}
+
+	.slett-tekst {
+		max-width: 42ch;
+		color: var(--ui-muted-foreground);
+	}
+
+	.slett-knapper {
+		display: flex;
+		gap: 0.6rem;
+		justify-content: flex-end;
 	}
 
 	.kilde-merke {

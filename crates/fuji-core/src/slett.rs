@@ -46,26 +46,41 @@ pub fn vurder_sletting(lokale: &[LokalFil], server: &[ServerFil]) -> SlettKonklu
     let mut mismatch = 0usize;
     for f in lokale {
         let nokkel = (f.subfolder.clone(), f.fil.clone());
-        let Some(server_hash) = server_kart.get(&nokkel).and_then(|h| h.clone()) else {
-            rapport.push(format!("MISMATCH {}/{}: finnes ikke p serveren", f.subfolder, f.fil));
-            mismatch += 1;
-            continue;
-        };
-        match &f.hash {
-            Some(l) if *l == server_hash => {}
-            Some(l) => {
+        match server_kart.get(&nokkel) {
+            None => {
                 rapport.push(format!(
-                    "MISMATCH {}/{}: lokal og server-hash er ulike ({} vs {})",
-                    f.subfolder, f.fil,
-                    &l[..12.min(l.len())],
-                    &server_hash[..12.min(server_hash.len())]
+                    "MISMATCH {}/{}: finnes ikke p serveren",
+                    f.subfolder, f.fil
                 ));
                 mismatch += 1;
             }
-            None => {
-                rapport.push(format!("FEIL {}/{}: kunne ikke lese filen", f.subfolder, f.fil));
+            Some(None) => {
+                rapport.push(format!(
+                    "MISMATCH {}/{}: serveren har ingen hash for filen (uopplastet?)",
+                    f.subfolder, f.fil
+                ));
                 mismatch += 1;
             }
+            Some(Some(server_hash)) => match &f.hash {
+                Some(l) if *l == *server_hash => {}
+                Some(l) => {
+                    rapport.push(format!(
+                        "MISMATCH {}/{}: lokal og server-hash er ulike ({} vs {})",
+                        f.subfolder,
+                        f.fil,
+                        &l[..12.min(l.len())],
+                        &server_hash[..12.min(server_hash.len())]
+                    ));
+                    mismatch += 1;
+                }
+                None => {
+                    rapport.push(format!(
+                        "FEIL {}/{}: kunne ikke lese filen",
+                        f.subfolder, f.fil
+                    ));
+                    mismatch += 1;
+                }
+            },
         }
     }
 

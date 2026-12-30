@@ -885,7 +885,7 @@ async fn hent_server_bilder(
         let url = format!(
             "{}/prosjekt/{year}/{}/bilder",
             inject_url.trim_end_matches('/'),
-            uri_sikker(&project)
+            fc::sync::uri_sikker(&project)
         );
         let resp = ureq::get(&url)
             .timeout(std::time::Duration::from_secs(60))
@@ -936,7 +936,7 @@ fn hent_server_hashes(
     let url = format!(
         "{}/prosjekt/{year}/{}/bilder",
         inject_url.trim_end_matches('/'),
-        uri_sikker(project)
+        fc::sync::uri_sikker(project)
     );
     let resp = ureq::get(&url)
         .timeout(std::time::Duration::from_secs(120))
@@ -1151,22 +1151,8 @@ fn apne_i_finder(sti: String) -> Result<(), String> {
     Ok(())
 }
 
-fn uri_sikker(navn: &str) -> String {
-    // Behold trygge tegn (inkl. æøå — SvelteKit tåler rå UTF-8 i stien),
-    // prosent-kod resten byte for byte. MELLOMROM må kodes (%20): en URL
-    // med rå space gir HTML-svar (gateway/feilside) og NDJSON-parsen
-    // krasjet med "expected value at line 1 column 1".
-    navn.chars()
-        .map(|c| {
-            let s = c.to_string();
-            if c.is_ascii_alphanumeric() || "_-æøåÆØÅ".contains(c) {
-                s
-            } else {
-                s.bytes().map(|b| format!("%{b:02X}")).collect::<String>()
-            }
-        })
-        .collect()
-}
+// uri_sikker ligger i fuji-core::sync (med enhetstester)''
+
 
 /// SHA-256 av en lokal fil — brukes til hash-basert meta-oppdatering
 /// (uten å sende hele bildet på nytt).
@@ -1228,7 +1214,7 @@ async fn server_meta(
     let url = format!(
         "{}/prosjekt/{year}/{}/meta",
         inject_url.trim_end_matches('/'),
-        uri_sikker(&project)
+        fc::sync::uri_sikker(&project)
     );
     // Enten hash (bildet finnes på serveren fra før — ingen 30 MB-opplasting
     // for å flagge/rate) eller file+subfolder (vanlig meta etter push).
@@ -1283,7 +1269,7 @@ async fn server_roter(
     let url = format!(
         "{}/prosjekt/{year}/{}/roter",
         inject_url.trim_end_matches('/'),
-        uri_sikker(&project)
+        fc::sync::uri_sikker(&project)
     );
     let body = serde_json::json!({ "file": file, "subfolder": subfolder, "delta": delta });
     tauri::async_runtime::spawn_blocking(move || {

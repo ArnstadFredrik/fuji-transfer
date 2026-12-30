@@ -342,3 +342,84 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+#[cfg(test)]
+mod utvidet_tests {
+    use super::*;
+
+    fn temp_db(navn: &str) -> (Connection, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("ft-katalog-utv-{navn}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        (aapne(&dir.join("katalog.db")).unwrap(), dir)
+    }
+
+    #[test]
+    fn meta_roundtrip_med_tags_og_rotasjon() {
+        let (db, dir) = temp_db("meta");
+        set_prosjekt(&db, 2026, "P", false, Some("/bib/2026/P")).unwrap();
+        oppdater_fil(&db, 2026, "P", "raw", "A.RAF", None, false, Some(10)).unwrap();
+        set_meta(&db, 2026, "P", "raw", "A.RAF", 4, false, &["tag1".into(), "T2".into()], 90, 111, 222)
+            .unwrap();
+        let rad = &filer_for_prosjekt(&db, 2026, "P")[0];
+        assert_eq!(rad.rating, 4);
+        assert_eq!(rad.tags, vec!["tag1", "T2"]);
+        assert_eq!(rad.rotasjon, 90);
+        assert_eq!(rad.sidecar_mtime_ms, 111);
+        assert_eq!(rad.meta_endret_ms, 222);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn oppdater_fil_bevarer_hash_ved_none_og_max_av_opplastet() {
+        let (db, dir) = temp_db("coalesce");
+        oppdater_fil(&db, 2026, "P", "raw", "A.RAF", Some("ha"), true, Some(5)).unwrap();
+        // Ny oppdatering uten hash: hash og opplastet bevares
+        oppdater_fil(&db, 2026, "P", "raw", "A.RAF", None, true, Some(6)).unwrap();
+        let rad = &filer_for_prosjekt(&db, 2026, "P")[0];
+        assert_eq!(rad.hash.as_deref(), Some("ha"));
+        assert!(rad.opplastet);
+        // opplastet kan aldri gr tilbake
+        oppdater_fil(&db, 2026, "P", "raw", "A.RAF", None, false, Some(7)).unwrap();
+        assert!(filer_for_prosjekt(&db, 2026, "P")[0].opplastet);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn server_meta_og_server_tre_rundtur() {
+        let (db, dir) = temp_db("server");
+        oppdater_fil(&db, 2026, "P", "raw", "A.RAF", None, true, Some(1)).unwrap();
+        set_server_meta(&db, 2026, "P", "raw", "A.RAF", 999, Some("sh")).unwrap();
+        let rad = &filer_for_prosjekt(&db, 2026, "P")[0];
+        assert_eq!(rad.server_meta_endret_ms, Some(999));
+        assert_eq!(rad.server_hash.as_deref(), Some("sh"));
+
+        lagre_server_tre(&db, 1234, r#"{"fetched_at":1234,"projects":[]}"#).unwrap();
+        let (fa, json) = les_server_tre(&db).unwrap();
+        assert_eq!(fa, 1234);
+        assert!(json.contains("fetched_at"));
+        // Oppdatering overskriver
+        lagre_server_tre(&db, 5678, "{}").unwrap();
+        assert_eq!(les_server_tre(&db).unwrap().0, 5678);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn prosjekt_lokal_sti_null_etter_sletting() {
+        let (db, dir) = temp_db("slett");
+        set_prosjekt(&db, 2026, "P", true, Some("/bib/2026/P")).unwrap();
+        // "Slett lokal kopi": lokal_sti settes NULL
+        db.execute("UPDATE prosjekt SET lokal_sti = NULL WHERE ar = 2026 AND navn = 'P'", [])
+            .unwrap();
+        let (ar, navn, on_server, lokal_sti): (i64, String, i64, Option<String>) = db
+            .query_row(
+                "SELECT ar, navn, on_server, lokal_sti FROM prosjekt WHERE ar = 2026 AND navn = 'P'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((ar, navn.as_str(), on_server, lokal_sti), (2026, "P", 1, None));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+

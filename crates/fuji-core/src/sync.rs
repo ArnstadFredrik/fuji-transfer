@@ -235,6 +235,50 @@ pub fn classify(name: &str) -> &'static str {
     }
 }
 
+/// Prosent-kod en prosjekt-/stikomponent for bruk i URL-en: mellomrom og
+/// spesialtegn kodes, US-ASCII-ord og brlige strenger beholds rtt.
+pub fn uri_sikker(navn: &str) -> String {
+    navn.chars()
+        .map(|c| {
+            let s = c.to_string();
+            if c.is_ascii_alphanumeric() || "_-æøåÆØÅ".contains(c) {
+                s
+            } else {
+                s.bytes().map(|b| format!("%{b:02X}")).collect::<String>()
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod uri_sikker_tests {
+    use super::uri_sikker;
+
+    #[test]
+    fn mellomrom_prosentkodes() {
+        assert_eq!(uri_sikker("Familiebilder Julen 2026"), "Familiebilder%20Julen%202026");
+    }
+
+    #[test]
+    fn ae_o_aa_beholds() {
+        // SvelteKit tler r UTF-8 i stien — ikke dobbel-kod
+        assert_eq!(uri_sikker("Se Ærø og Østro Åsen"), "Se%20Ærø%20og%20Østro%20Åsen");
+    }
+
+    #[test]
+    fn spesialtegn_kodes_bytevis() {
+        assert_eq!(uri_sikker("a/b"), "a%2Fb");
+        assert_eq!(uri_sikker("100%"), "100%25");
+        assert_eq!(uri_sikker("x?y#z"), "x%3Fy%23z");
+    }
+
+    #[test]
+    fn trygge_tegn_uendret() {
+        assert_eq!(uri_sikker("Jul-2026_1"), "Jul-2026_1");
+        assert_eq!(uri_sikker(""), "");
+    }
+}
+
 pub fn sanitize_project(name: &str) -> String {
     name.chars()
         .map(|c| match c {

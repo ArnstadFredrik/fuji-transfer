@@ -70,6 +70,9 @@ pub enum SyncEvent {
         file: String,
         /// Full sti til filen (til thumbnail i draweren)
         sti: String,
+        /// Plass i køen (1-basert) og totalt antall filer i jobben
+        index: usize,
+        total: usize,
     },
     /// Beregner SHA-256 før opplasting
     Hashing {
@@ -93,6 +96,8 @@ pub enum SyncEvent {
     Uploaded {
         file: String,
         project: String,
+        index: usize,
+        total: usize,
     },
     /// Push feilet — filen prøves igjen neste gang
     UploadFailed {
@@ -575,6 +580,8 @@ pub fn push_pending_project(
                 on_event(SyncEvent::Uploaded {
                     file: name,
                     project: project.to_string(),
+                    index: 0,
+                    total: 0,
                 });
             }
             Err(e) => {
@@ -791,14 +798,80 @@ pub fn run_camera_sync(
         }
     };
 
+    let total_files = files.iter().filter(|f| !f.is_directory()).count();
     let mut placed = 0usize;
     let mut skipped = 0usize;
     let mut uploaded = 0usize;
     let mut failed = 0usize;
 
+    // Opplastingen kjrer i egen trd: importen fortsetter mot kameraet
+    // mens filer pushes (fase: import og opplasting i parallell).
+    let (push_tx, push_rx) = std::sync::mpsc::channel::<(String, PathBuf)>();
+    let (ev_tx, ev_rx) = std::sync::mpsc::channel::<SyncEvent>();
+    let upload_trd = if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
+        let url = url.clone();
+        let project = p.clone();
+        let library_root = cfg.library_root.clone();
+        let ev_tx = ev_tx.clone();
+        Some(std::thread::spawn(move || {
+            let mut u = 0usize;
+            let mut f2 = 0usize;
+            let mut idx = 0usize;
+            while let Ok((sub, sti)) = push_rx.recv() {
+                idx += 1;
+                match push_single_file(&url, year as u32, &project, &sti, &|_| {}) {
+                    Ok(_) => {
+                        let filnavn = std::path::Path::new(&sti)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let _ = crate::preview::mark_uploaded_file(&library_root, year as u32, &project, &filnavn, 0);
+                        // Katalogen: opplastet + innholds-hash
+                        if let Ok(kat) = crate::katalog::aapne(&crate::katalog::katalog_sti()) {
+                            let hash = crate::sha256_fil(std::path::Path::new(&sti)).ok();
+                            let _ = crate::katalog::oppdater_fil(
+                                &kat,
+                                year as i64,
+                                &project,
+                                &sub,
+                                &filnavn,
+                                hash.as_deref(),
+                                true,
+                                Some(now_secs() as i64),
+                            );
+                        }
+                        u += 1;
+                        let _ = ev_tx.send(SyncEvent::Uploaded {
+                            file: std::path::Path::new(&sti)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default(),
+                            project: project.clone(),
+                            index: idx,
+                            total: total_files,
+                        });
+                    }
+                    Err(_) => {
+                        f2 += 1;
+                        let _ = ev_tx.send(SyncEvent::Message(
+                            "Opplasting feilet (prves igjen ved neste runde)".into(),
+                        ));
+                    }
+                }
+            }
+            (u, f2)
+        }))
+    } else {
+        None
+    };
+
     for f in &files {
         if f.is_directory() {
             continue;
+        }
+        // Videreformidle opplastings-events fra upload-trden
+        while let Ok(ev) = ev_rx.try_recv() {
+            on_event(ev);
         }
         let sub = if f.is_raw() { "raw" } else { "bilde" };
         let target_dir = target_base.join(sub);
@@ -851,10 +924,19 @@ pub fn run_camera_sync(
                         mappe: if f.is_raw() { "raw" } else { "bilde" },
                         sti: final_path.to_string_lossy().to_string(),
                     });
+                    let index = placed + skipped;
                     on_event(SyncEvent::DownloadDone {
                         file: f.filename.clone(),
                         sti: final_path.to_string_lossy().to_string(),
+                        index,
+                        total: total_files,
                     });
+                    if let Some(p) = &project {
+                        let _ = push_tx.send((
+                            if f.is_raw() { "raw".to_string() } else { "bilde".to_string() },
+                            final_path.clone(),
+                        ));
+                    }
                 }
                 Err(e) => {
                     let _ = std::fs::remove_file(&tmp);

@@ -255,6 +255,8 @@ struct SyncEventPayload {
     reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
 }
 
 fn payload(kind: &str) -> SyncEventPayload {
@@ -263,6 +265,7 @@ fn payload(kind: &str) -> SyncEventPayload {
         camera: None,
         file: None,
         done: None,
+        index: None,
         total: None,
         count: None,
         year: None,
@@ -321,10 +324,12 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             p.total = Some(total);
             p
         }
-        SyncEvent::DownloadDone { file, sti } => {
+        SyncEvent::DownloadDone { file, sti, index, total } => {
             let mut p = payload("download-done");
             p.file = Some(file);
             p.sti = Some(sti);
+            p.index = Some(index);
+            p.total = Some(total as u64);
             p
         }
         SyncEvent::Hashing { file } => {
@@ -350,10 +355,12 @@ fn map_event(ev: SyncEvent, app: &AppHandle) {
             p.file = Some(file);
             p
         }
-        SyncEvent::Uploaded { file, project } => {
+        SyncEvent::Uploaded { file, project, index, total } => {
             let mut p = payload("uploaded");
             p.file = Some(file);
             p.project = Some(project);
+            p.index = Some(index);
+            p.total = Some(total as u64);
             p
         }
         SyncEvent::UploadFailed { file, error } => {

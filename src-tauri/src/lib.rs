@@ -595,17 +595,82 @@ fn push_all_pending(app: AppHandle, dir: String, inject_url: String) -> Result<(
 fn refresh_tree(app: AppHandle, dir: String, inject_url: String) -> Result<usize, String> {
     let _ = app;
     let library_root = expand_dir(&dir);
-    fc::refresh_server_tree(&library_root, &inject_url, &|_| {}).map_err(|e| e.to_string())
+    let n = fc::refresh_server_tree(&library_root, &inject_url, &|_| {}).map_err(|e| e.to_string())?;
+    // Cache server-treet i katalogen (overlever biblioteksomdping)
+    let state = fc::load_state(&library_root);
+    if let Some(tree) = &state.server_tree {
+        let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
+        let json = serde_json::to_string(tree).map_err(|e| e.to_string())?;
+        fc::katalog::lagre_server_tre(&db, tree.fetched_at as i64, &json)?;
+    }
+    Ok(n)
 }
 
 #[tauri::command]
 fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, String> {
-    Ok(fc::list_local_projects(&expand_dir(&dir)))
+    let library_root = expand_dir(&dir);
+    let mut ut = fc::list_local_projects(&library_root);
+    // Katalogen: prosjekter som kun finnes i db (server-prosjekter uten
+    // lokal kopi, f.eks. etter biblioteksomdping) + opplastede-telling.
+    let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
+    let _ = fc::katalog::migrer_state_json(&db, &library_root);
+    {
+        let mut stmt = db
+            .prepare("SELECT ar, navn, on_server FROM prosjekt ORDER BY ar, navn")
+            .map_err(|e| e.to_string())?;
+        let rader: Vec<(i64, String, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map(|r| r.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default();
+        for (ar, navn, on_server) in rader {
+            let ar_u = ar as u32;
+            if let Some(p) = ut.iter_mut().find(|p| p.year == ar_u && p.name == navn) {
+                // Lokalt prosjekt med db-rader: opplastede-tellingen fra db
+                let opplastede: i64 = db
+                    .query_row(
+                        "SELECT COUNT(*) FROM fil WHERE ar = ?1 AND navn = ?2 AND opplastet = 1",
+                        rusqlite::params![ar, navn],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if opplastede > 0 {
+                    p.uploaded = opplastede as usize;
+                }
+                p.on_server = p.on_server || on_server == 1;
+            } else if on_server == 1 {
+                // Server-prosjekt uten lokal mappe — vises likevel
+                let opplastede: i64 = db
+                    .query_row(
+                        "SELECT COUNT(*) FROM fil WHERE ar = ?1 AND navn = ?2 AND opplastet = 1",
+                        rusqlite::params![ar, navn],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                ut.push(fc::ProjectInfo {
+                    year: ar_u,
+                    name: navn,
+                    files: 0,
+                    bytes: 0,
+                    uploaded: opplastede as usize,
+                    uploaded_at: None,
+                    on_server: true,
+                });
+            }
+        }
+    }
+    Ok(ut)
 }
 
 #[tauri::command]
-fn get_server_tree(dir: String) -> Result<Option<fc::ServerTree>, String> {
-    let state = fc::load_state(&expand_dir(&dir));
+fn get_server_tree(_dir: String) -> Result<Option<fc::ServerTree>, String> {
+    // Katalogen (db) er primr — den overlever biblioteksomdping.
+    let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
+    if let Some((_, json)) = fc::katalog::les_server_tre(&db) {
+        if let Ok(t) = serde_json::from_str::<fc::ServerTree>(&json) {
+            return Ok(Some(t));
+        }
+    }
+    let state = fc::load_state(&expand_dir(_dir));
     Ok(state.server_tree)
 }
 
@@ -782,7 +847,22 @@ async fn push_fil(
     tauri::async_runtime::spawn_blocking(move || {
         fc::push_single_file(&inject_url, year, &project, &bilde, &|_| {})
             .map_err(|e| e.to_string())?;
-        fc::mark_uploaded_file(&rot, year, &project, &file, size).map_err(|e| e.to_string())
+        fc::mark_uploaded_file(&rot, year, &project, &file, size).map_err(|e| e.to_string())?;
+        // Katalogen: filen er opplastet, med innholds-hash
+        let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
+        fc::katalog::set_prosjekt(&db, year as i64, &project, true, None)?;
+        let hash = fc::sha256_fil(&bilde).ok();
+        fc::katalog::oppdater_fil(
+            &db,
+            year as i64,
+            &fc::sync::sanitize_project(&project),
+            &subfolder,
+            &file,
+            hash.as_deref(),
+            true,
+            Some(now_ms()),
+        )
+        .map_err(|e| e.to_string())?;
     })
     .await
     .map_err(|e| format!("trådfeil: {e}"))?
@@ -1066,16 +1146,22 @@ async fn hent_opplasting_status(dir: String) -> Result<Vec<OpplastStatus>, Strin
     .map_err(|e| format!("trådfeil: {e}"))?
 }
 
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 /// Katalog-diagnose: db-sti + radteller + server_tre-cache.
 #[tauri::command]
 async fn katalog_status() -> Result<serde_json::Value, String> {
     let db = tauri::async_runtime::spawn_blocking(move || {
         let db = fc::katalog::aapne(&fc::katalog::katalog_sti())?;
         // Migrer gammel state.json ved behov (idempotent)
-        if let Ok(i) = les_innstillingsfil() {
-            if let Some(d) = i.get("dir").and_then(|v| v.as_str()) {
-                let _ = fc::katalog::migrer_state_json(&db, &expand_dir(d));
-            }
+        let i = les_innstillingsfil();
+        if let Some(d) = i.get("dir").and_then(|v| v.as_str()) {
+            let _ = fc::katalog::migrer_state_json(&db, &expand_dir(d));
         }
         Ok(fc::katalog::katalog_status(&db))
     })

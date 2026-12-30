@@ -896,6 +896,7 @@ version = "0.1.0"
 dependencies = [
  "fuji-core",
  "log",
+ "rusqlite",
  "serde",
  "serde_json",
  "tauri",

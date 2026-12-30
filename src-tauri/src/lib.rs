@@ -638,54 +638,55 @@ fn refresh_tree(app: AppHandle, _dir: String, inject_url: String) -> Result<usiz
 #[tauri::command]
 fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, String> {
     let library_root = expand_dir(&dir);
-    let mut ut = fc::list_local_projects(&library_root);
-    // Katalogen: prosjekter som kun finnes i db (server-prosjekter uten
-    // lokal kopi, f.eks. etter biblioteksomdping) + opplastede-telling.
+    let online = !les_innstillingsfil()
+        .get("injectUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .is_empty();
     let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
+
+    if !online {
+        // Offline: treet kan ligge i biblioteket (state.json) — uendret.
+        return Ok(fc::list_local_projects(&library_root));
+    }
+
+    // Online: katalogen er kilden. Fyll den fra biblioteket (scan bevarer
+    // opplastet/meta) og les treet fra db — prosjekter uten lokal mappe
+    // (bare server) vises likevel.
     let _ = fc::katalog::migrer_state_json(&db, &library_root);
-    {
-        let mut stmt = db
-            .prepare("SELECT ar, navn, on_server FROM prosjekt ORDER BY ar, navn")
-            .map_err(|e| e.to_string())?;
-        let rader: Vec<(i64, String, i64)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .map(|r| r.filter_map(|x| x.ok()).collect())
-            .unwrap_or_default();
-        for (ar, navn, on_server) in rader {
-            let ar_u = ar as u32;
-            if let Some(p) = ut.iter_mut().find(|p| p.year == ar_u && p.name == navn) {
-                // Lokalt prosjekt med db-rader: opplastede-tellingen fra db
-                let opplastede: i64 = db
-                    .query_row(
-                        "SELECT COUNT(*) FROM fil WHERE ar = ?1 AND navn = ?2 AND opplastet = 1",
-                        rusqlite::params![ar, navn],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(0);
-                if opplastede > 0 {
-                    p.uploaded = opplastede as usize;
-                }
-                p.on_server = p.on_server || on_server == 1;
-            } else if on_server == 1 {
-                // Server-prosjekt uten lokal mappe — vises likevel
-                let opplastede: i64 = db
-                    .query_row(
-                        "SELECT COUNT(*) FROM fil WHERE ar = ?1 AND navn = ?2 AND opplastet = 1",
-                        rusqlite::params![ar, navn],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(0);
-                ut.push(fc::ProjectInfo {
-                    year: ar_u,
-                    name: navn,
-                    files: 0,
-                    bytes: 0,
-                    uploaded: opplastede as usize,
-                    uploaded_at: None,
-                    on_server: true,
-                });
-            }
-        }
+    let _ = fc::katalog::scan_bibliotek(&db, &library_root);
+    let mut stmt = db
+        .prepare(
+            "SELECT ar, navn, on_server, lokal_sti FROM prosjekt ORDER BY ar, navn",
+        )
+        .map_err(|e| e.to_string())?;
+    let rader: Vec<(i64, String, i64, Option<String>)> = stmt
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .map(|r| r.filter_map(|x| x.ok()).collect())
+        .map_err(|e| e.to_string())?;
+    let mut ut = Vec::new();
+    for (ar, navn, on_server, lokal_sti) in rader {
+        let har_lokal = lokal_sti.as_deref().map(|s| !s.is_empty()).unwrap_or(false);
+        let (files, bytes, opplastede): (i64, i64, i64) = db
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0),
+                        SUM(CASE WHEN opplastet = 1 THEN 1 ELSE 0 END)
+                 FROM fil WHERE ar = ?1 AND navn = ?2",
+                rusqlite::params![ar, navn],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap_or((0, 0, 0));
+        ut.push(fc::ProjectInfo {
+            year: ar as u32,
+            name: navn,
+            files: files as usize,
+            bytes: bytes as u64,
+            uploaded: opplastede as usize,
+            uploaded_at: None,
+            on_server: on_server == 1 || har_lokal && files > 0,
+        });
     }
     Ok(ut)
 }

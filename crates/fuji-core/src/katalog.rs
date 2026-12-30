@@ -60,6 +60,8 @@ pub fn aapne(sti: &Path) -> Result<Connection, String> {
          );",
     )
     .map_err(|e| e.to_string())?;
+    // Migrering: fil-strrelse (til tre-telling i online-modus)
+    let _ = db.execute("ALTER TABLE fil ADD COLUMN size INTEGER NOT NULL DEFAULT 0", []);
     Ok(db)
 }
 
@@ -81,9 +83,10 @@ pub struct FilRad {
     pub server_meta_endret_ms: Option<i64>,
     pub server_hash: Option<String>,
     pub sist_sett: Option<i64>,
+    pub size: i64,
 }
 
-const FIL_KOLONNER: &str = "ar, navn, subfolder, fil, hash, opplastet, rating, flag, tags, rotasjon, sidecar_mtime_ms, meta_endret_ms, server_meta_endret_ms, server_hash, sist_sett";
+const FIL_KOLONNER: &str = "ar, navn, subfolder, fil, hash, opplastet, rating, flag, tags, rotasjon, sidecar_mtime_ms, meta_endret_ms, server_meta_endret_ms, server_hash, sist_sett, size";
 
 fn rad_til_fil(rad: &rusqlite::Row<'_>) -> Result<FilRad, rusqlite::Error> {
     let tags: String = rad.get(8)?;
@@ -103,6 +106,7 @@ fn rad_til_fil(rad: &rusqlite::Row<'_>) -> Result<FilRad, rusqlite::Error> {
         server_meta_endret_ms: rad.get(12)?,
         server_hash: rad.get(13)?,
         sist_sett: rad.get(14)?,
+        size: rad.get(15)?,
     })
 }
 
@@ -204,6 +208,98 @@ pub fn set_server_meta(
 }
 
 /// Registrér/oppdatér et prosjekt.
+/// Scan-rad: filen finnes p disk med en strrelse. Bevarer opplastet,
+/// hash og vurderingsmeta (ingen nullstilling) — en re-scan nullstiller aldri.
+pub fn sett_fil_scan(
+    db: &Connection,
+    ar: i64,
+    navn: &str,
+    subfolder: &str,
+    fil: &str,
+    size: i64,
+    sist_sett: i64,
+) -> Result<(), String> {
+    db.execute(
+        "INSERT INTO fil (ar, navn, subfolder, fil, size, sist_sett)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(ar, navn, subfolder, fil) DO UPDATE SET
+             size = excluded.size,
+             sist_sett = excluded.sist_sett",
+        rusqlite::params![ar, navn, subfolder, fil, size, sist_sett],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Full biblioteksscan inn i katalogen: r/*/* (raw/bilde, ikke sidecarer).
+/// Returnerer (prosjekter, filer). Kaller aldri sletting.
+pub fn scan_bibliotek(db: &Connection, library_root: &Path) -> Result<(usize, usize), String> {
+    let naa = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let mut n_prosjekter = 0usize;
+    let mut n_filer = 0usize;
+    let years = match std::fs::read_dir(library_root) {
+        Ok(rd) => rd,
+        Err(_) => return Ok((0, 0)),
+    };
+    for year_entry in years.flatten() {
+        let year_dir = year_entry.path();
+        if !year_dir.is_dir() {
+            continue;
+        }
+        let ar: i64 = match year_entry.file_name().to_string_lossy().parse() {
+            Ok(y) => y,
+            Err(_) => continue,
+        };
+        let projects = match std::fs::read_dir(&year_dir) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        for p in projects.flatten() {
+            let project_dir = p.path();
+            if !project_dir.is_dir() {
+                continue;
+            }
+            let navn = p.file_name().to_string_lossy().to_string();
+            if navn.starts_with('.') {
+                continue;
+            }
+            set_prosjekt(db, ar, &navn, false, Some(&project_dir.to_string_lossy()))?;
+            n_prosjekter += 1;
+            for sub in ["raw", "bilde"] {
+                if let Ok(rd) = std::fs::read_dir(project_dir.join(sub)) {
+                    for f in rd.flatten() {
+                        let fname = f.file_name().to_string_lossy().to_lowercase();
+                        if fname.starts_with('.')
+                            || fname.ends_with(".xmp")
+                            || fname.ends_with(".rrdata")
+                        {
+                            continue;
+                        }
+                        if !f.path().is_file() {
+                            continue;
+                        }
+                        let size = f.metadata().map(|m| m.len()).unwrap_or(0) as i64;
+                        sett_fil_scan(
+                            db,
+                            ar,
+                            &navn,
+                            sub,
+                            &f.file_name().to_string_lossy(),
+                            size,
+                            naa,
+                        )?;
+                        n_filer += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok((n_prosjekter, n_filer))
+}
+
 pub fn set_prosjekt(
     db: &Connection,
     ar: i64,
@@ -419,6 +515,76 @@ mod utvidet_tests {
             )
             .unwrap();
         assert_eq!((ar, navn.as_str(), on_server, lokal_sti), (2026, "P", 1, None));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+
+    #[test]
+    fn scan_bibliotek_fyller_prosjekter_filer_og_size() {
+        let dir = std::env::temp_dir().join(format!("ft-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bib = dir.join("bib");
+        // Prosjekt med 2 RAW-filer og 1 JPEG + sidecarer som SKAL hoppes over
+        let raw = bib.join("2026/Julen/raw");
+        let bilde = bib.join("2026/Julen/bilde");
+        std::fs::create_dir_all(&raw).unwrap();
+        std::fs::create_dir_all(&bilde).unwrap();
+        std::fs::write(raw.join("DSCF0001.RAF"), vec![0u8; 1000]).unwrap();
+        std::fs::write(raw.join("DSCF0002.RAF"), vec![0u8; 2000]).unwrap();
+        std::fs::write(raw.join("DSCF0002.RAF.xmp"), b"<x/>").unwrap();
+        std::fs::write(bilde.join("DSCF0001.JPG"), vec![0u8; 500]).unwrap();
+        // Ar-prosjekt til
+        let raw2 = bib.join("2025/Vinter/raw");
+        std::fs::create_dir_all(&raw2).unwrap();
+        std::fs::write(raw2.join("DSCF0100.RAF"), vec![0u8; 300]).unwrap();
+
+        let db = aapne(&dir.join("katalog.db")).unwrap();
+        let (p, f) = scan_bibliotek(&db, &bib).unwrap();
+        assert_eq!((p, f), (2, 4));
+
+        // File-count/bytes/size fra db
+        let (files, bytes): (i64, i64) = db
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM fil WHERE ar = 2026 AND navn = 'Julen'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((files, bytes), (3, 3500));
+        // Lokal_sti satt p prosjekt-radene
+        let lokal: Option<String> = db
+            .query_row(
+                "SELECT lokal_sti FROM prosjekt WHERE ar = 2026 AND navn = 'Julen'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(lokal.unwrap().ends_with("2026/Julen"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn rescan_bevarer_opplastet_og_hash() {
+        let dir = std::env::temp_dir().join(format!("ft-scan2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bib = dir.join("bib");
+        let raw = bib.join("2026/P/raw");
+        std::fs::create_dir_all(&raw).unwrap();
+        std::fs::write(raw.join("DSCF0001.RAF"), vec![0u8; 100]).unwrap();
+        let db = aapne(&dir.join("katalog.db")).unwrap();
+        // Filen er opplastet med hash (fra fr)
+        set_prosjekt(&db, 2026, "P", true, None).unwrap();
+        oppdater_fil(&db, 2026, "P", "raw", "DSCF0001.RAF", Some("behold"), true, Some(1)).unwrap();
+        // Re-scan: opplastet og hash bevarers
+        scan_bibliotek(&db, &bib).unwrap();
+        let rad = &filer_for_prosjekt(&db, 2026, "P")[0];
+        assert!(rad.opplastet);
+        assert_eq!(rad.hash.as_deref(), Some("behold"));
+        assert_eq!(rad.size, 100);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

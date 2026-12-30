@@ -1092,10 +1092,6 @@ fn slett_lokal_kopi_sync(
     // 2) Serverens hashes — serveren m svare, ellers avbrytes alt
     let server = hent_server_hashes(inject_url, year, project)
         .map_err(|e| format!("Hash-sjekk mot serveren feilet: {e}. Ingenting slettes."))?;
-    let mut server_kart = std::collections::HashMap::new();
-    for (sub, file, hash) in server {
-        server_kart.insert((sub, file), hash);
-    }
 
     // 3) Sammenlign hver lokal fil mot serverens hash (fuji-core::slett)
     let lokale_filer: Vec<fc::slett::LokalFil> = lokale

@@ -13,8 +13,8 @@ const config = {
 	adapter: adapter({
 		// Tauri: statisk SPA bygget inn i appen
 		fallback: 'index.html',
-		pages: '../src-tauri/dist',
-		assets: '../src-tauri/dist'
+		pages: 'src-tauri/dist',
+		assets: 'src-tauri/dist'
 	})
 };
 

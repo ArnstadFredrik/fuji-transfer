@@ -586,6 +586,9 @@
 	{:else}
 		<div class="row verktoy">
 			<Filterbar bind:minRating bind:flagModus bind:visAvviste bind:kunRaw />
+			{#if bilderKilde === 'server'}
+				<span class="kilde-merke" title="Ingen lokal kopi — bildene vises fra serveren">Fra serveren</span>
+			{/if}
 			{#if avvisteCount > 0 || valgteCount > 0}
 				<span class="tellelinje">
 					{#if valgteCount > 0}<span class="valgt-teller">⚑ {valgteCount} valgt</span>{/if}
@@ -791,6 +794,14 @@
 		to {
 			opacity: 1;
 		}
+	}
+
+	.kilde-merke {
+		padding: 0.2rem 0.55rem;
+		border-radius: 999px;
+		font-size: 0.72rem;
+		background: color-mix(in srgb, var(--ui-accent) 22%, transparent);
+		color: var(--ui-foreground);
 	}
 
 	.tellelinje {

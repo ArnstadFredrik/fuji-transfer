@@ -113,6 +113,9 @@
 			{bareLokale ? 'Viser bare lokale' : `${kunLokale} bare lokalt`}
 		</button>
 	{/if}
+	<span class="modus" data-online={erOnline()} title={erOnline() ? `Online · ${app.injectUrl}` : 'Offline — ingen server lagret'}>
+			{erOnline() ? 'Online' : 'Offline'}
+		</span>
 	<div class="sokelinje">
 		<SearchIcon class="sok-ikon" aria-hidden="true" />
 		<Input
@@ -311,4 +314,19 @@
 		background: var(--ui-muted);
 	}
 
+	.modus {
+		display: inline-block;
+		margin-left: auto;
+		padding: 0.2rem 0.6rem;
+		border-radius: 999px;
+		font-size: 0.75rem;
+		font-weight: 600;
+		background: var(--ui-muted);
+		color: var(--ui-muted-foreground);
+	}
+
+	.modus[data-online='true'] {
+		background: color-mix(in srgb, var(--ui-accent) 22%, transparent);
+		color: var(--ui-foreground);
+	}
 </style>

@@ -592,7 +592,7 @@ fn push_all_pending(app: AppHandle, dir: String, inject_url: String) -> Result<(
 }
 
 #[tauri::command]
-fn refresh_tree(app: AppHandle, _dir: String, inject_url: String) -> Result<usize, String> {
+async fn refresh_tree(app: AppHandle, _dir: String, inject_url: String) -> Result<usize, String> {
     let _ = app;
     // Hent live og cache KUN i katalogen — aldri state.json i biblioteket
     // (treet skal overleve biblioteksomdping/-sletting).
@@ -623,7 +623,7 @@ fn refresh_tree(app: AppHandle, _dir: String, inject_url: String) -> Result<usiz
         }
         let count = projects.len();
         let tree = fc::ServerTree {
-            fetched_at: now_secs(),
+            fetched_at: now_secs() as u64,
             projects,
         };
         let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;

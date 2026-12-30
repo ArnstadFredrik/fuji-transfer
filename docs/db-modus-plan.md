@@ -149,7 +149,15 @@ Prinsipper:
   (`--agent-run` leser db via samme fuji-core-modul). Først etter fase 0–3
   er stabile.
 
-## 5. Åpne valg (svares i chatten, eller rett på planen)
+## 5. Åpne valg — AVKLART (Fredrik, 2026-12-30)
+
+Alle fire anbefalte valgene er godkjent:
+1. Innstillinger forblir JSON til fase 4 ✓
+2. «Slett lokal kopi» sletter hele prosjektmappen ✓
+3. Sletting via Finder-osascript (papirkurv) ✓
+4. Rating/flagg på bilder uten lokal kopi går rett til serveren via hash-meta ✓
+
+Tidligere tekst (arkivert):
 
 1. **Innstillinger forbli JSON til fase 4** — enig? (anbefalt: ja)
 2. **«Slett lokal kopi» sletter hele prosjektmappen** (raw + bilde +

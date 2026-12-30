@@ -1323,6 +1323,21 @@ pub fn run() {
         return;
     }
 
+    // Agent-vedlikehold ved app-oppdatering: hvis LaunchAgenten finnes fra
+    // fr (brukeren har den aktiv), skriv plist-en p nytt med aktuell
+    // binrsti og last den p nytt — s peker den aldri p en utdatert app,
+    // og det finnes aldri flere enn n (fast Label + fast sti).
+    if agent_plist_sti().exists() {
+        let i = les_innstillingsfil();
+        let dir = i.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+        let url = i.get("injectUrl").and_then(|v| v.as_str()).unwrap_or("");
+        if !dir.is_empty() && !url.is_empty() {
+            if let Err(e) = sett_bakgrunnsjobb(&expand_dir(dir), url) {
+                eprintln!("agent-refresh: {e}");
+            }
+        }
+    }
+
     tauri::Builder::default()
         .on_page_load(|webview, payload| {
             // Splash-vakt: nr hovedvinduet har lastet ferdig, vis det og

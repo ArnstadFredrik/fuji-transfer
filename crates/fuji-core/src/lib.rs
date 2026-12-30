@@ -13,6 +13,7 @@ use fuji_sys as sys;
 
 pub mod ar;
 pub mod hash;
+pub mod katalog;
 pub mod preview;
 pub mod rrdata;
 pub mod sidecar;

@@ -1066,6 +1066,30 @@ async fn hent_opplasting_status(dir: String) -> Result<Vec<OpplastStatus>, Strin
     .map_err(|e| format!("trådfeil: {e}"))?
 }
 
+/// Katalog-diagnose: db-sti + radteller + server_tre-cache.
+#[tauri::command]
+async fn katalog_status() -> Result<serde_json::Value, String> {
+    let db = tauri::async_runtime::spawn_blocking(move || {
+        let db = fc::katalog::aapne(&fc::katalog::katalog_sti())?;
+        // Migrer gammel state.json ved behov (idempotent)
+        if let Ok(i) = les_innstillingsfil() {
+            if let Some(d) = i.get("dir").and_then(|v| v.as_str()) {
+                let _ = fc::katalog::migrer_state_json(&db, &expand_dir(d));
+            }
+        }
+        Ok(fc::katalog::katalog_status(&db))
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))??;
+    let (prosjekter, filer, tre) = db;
+    Ok(serde_json::json!({
+        "sti": fc::katalog::katalog_sti().to_string_lossy(),
+        "prosjekter": prosjekter,
+        "filer": filer,
+        "server_tre": tre
+    }))
+}
+
 /// GET /api/duplikater fra serveren — grupper av samme innhold (SHA-256)
 /// lagret flere steder. Les-only oversikt, som web-uiens Duplikater-side.
 #[tauri::command]
@@ -1382,6 +1406,7 @@ pub fn run() {
             server_meta,
             bilde_hash,
             vis_hovedvindu,
+            katalog_status,
             server_roter,
             cancel_sync,
             sync_running,

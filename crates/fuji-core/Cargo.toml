@@ -6,6 +6,7 @@ license.workspace = true
 description = "Trygt Rust-lag over libfuji: tilkobling, galleri-listing, thumbnails og filnedlasting over Fujis WiFi-protokoll."
 
 [dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
 fuji-sys = { path = "../fuji-sys" }
 ureq = { version = "2", features = ["json"] }
 serde = { version = "1", features = ["derive"] }

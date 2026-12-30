@@ -235,7 +235,7 @@ pub fn classify(name: &str) -> &'static str {
     }
 }
 
-pub(crate) pub fn sanitize_project(name: &str) -> String {
+pub fn sanitize_project(name: &str) -> String {
     name.chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',

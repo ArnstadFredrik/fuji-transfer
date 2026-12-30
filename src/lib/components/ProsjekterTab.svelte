@@ -78,6 +78,17 @@
 		});
 	}
 
+	// Chip-tilstand for lokale prosjekter: 'server' | 'opplastet' | 'delvis' | 'lokal'
+	type ChipTilstand = 'server' | 'opplastet' | 'delvis' | 'lokal';
+	function chipTilstand(rad: Rad): ChipTilstand {
+		if (rad.onServer) return 'server';
+		const f = rad.lokal?.files ?? 0;
+		const u = rad.lokal?.uploaded ?? 0;
+		if (f > 0 && u >= f) return 'opplastet';
+		if (u > 0) return 'delvis';
+		return 'lokal';
+	}
+
 	// Badge: prosjekter og bilder som ikke er lastet opp
 	const ikkeOpplastet = $derived.by(() => {
 		let prosjekter = 0;
@@ -166,8 +177,18 @@
 									class="chip"
 									data-slot="chip"
 									data-onserver={rad.onServer ? '' : undefined}
+									data-opplastet={chipTilstand(rad) === 'opplastet' ? '' : undefined}
+									data-delvis={chipTilstand(rad) === 'delvis' ? '' : undefined}
 								>
-									{rad.onServer ? 'på server' : 'kun lokal'}
+									{#if chipTilstand(rad) === 'server'}
+										på server
+									{:else if chipTilstand(rad) === 'opplastet'}
+										Opplastet
+									{:else if chipTilstand(rad) === 'delvis'}
+										{rad.lokal?.uploaded ?? 0}/{rad.lokal?.files ?? 0} opplastet
+									{:else}
+										kun lokal
+									{/if}
 								</span>
 							</button>
 						</li>
@@ -289,6 +310,16 @@
 	.chip[data-onserver] {
 		color: var(--ui-primary);
 		border-color: var(--ui-primary);
+	}
+
+	.chip[data-opplastet] {
+		color: var(--ui-success, #2e9e5b);
+		border-color: var(--ui-success, #2e9e5b);
+	}
+
+	.chip[data-delvis] {
+		color: var(--ui-warning, #b9860b);
+		border-color: var(--ui-warning, #b9860b);
 	}
 
 	.lokal-filter {

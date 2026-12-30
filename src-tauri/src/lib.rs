@@ -670,7 +670,7 @@ fn get_server_tree(_dir: String) -> Result<Option<fc::ServerTree>, String> {
             return Ok(Some(t));
         }
     }
-    let state = fc::load_state(&expand_dir(_dir));
+    let state = fc::load_state(&expand_dir(&_dir));
     Ok(state.server_tree)
 }
 
@@ -1164,7 +1164,7 @@ async fn katalog_status() -> Result<serde_json::Value, String> {
         if let Some(d) = i.get("dir").and_then(|v| v.as_str()) {
             let _ = fc::katalog::migrer_state_json(&db, &expand_dir(d));
         }
-        Ok(fc::katalog::katalog_status(&db))
+        Ok::<_, String>(fc::katalog::katalog_status(&db))
     })
     .await
     .map_err(|e| format!("trådfeil: {e}"))??;

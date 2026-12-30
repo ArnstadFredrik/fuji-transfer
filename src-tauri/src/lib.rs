@@ -1300,6 +1300,19 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .on_page_load(|webview, payload| {
+            // Splash-vakt: nr hovedvinduet har lastet ferdig, vis det og
+            // lukk splash-en. Robustere enn frontend-invoke.
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
+                if let Some(main) = webview.get_webview_window("main") {
+                    let _ = main.show();
+                    let _ = main.set_focus();
+                }
+                if let Some(splash) = webview.get_webview_window("splash") {
+                    let _ = splash.close();
+                }
+            }
+        })
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

@@ -170,6 +170,7 @@ fn fetch_all(ip: &str, dir: &str) -> Result<(), fuji_core::Error> {
 fn autosave(dir: &str) -> Result<(), fuji_core::Error> {
     let project = format!("X-T1 {}", fuji_core::today_date());
     let cfg = fuji_core::SyncConfig {
+        samtidighet: 3,
         library_root: dir.into(),
         client_name: "fujicli".into(),
         project: Some(project.clone()),

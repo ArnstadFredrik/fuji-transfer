@@ -200,7 +200,7 @@ mod tests {
         match k {
             SlettKonklusjon::Avbrutt(r, m) => {
                 assert_eq!(m, 2);
-                assert!(r.iter().any(|x| x.contains("b.RAF: lokal og server-hash er ulike")));
+                assert!(r.iter().any(|x| x.contains("b.RAF: serveren har ingen hash for filen")));
                 assert!(r.iter().any(|x| x.contains("c.RAF: finnes ikke p serveren")));
                 assert!(r.iter().any(|x| x.contains("NOTE raw/a.RAF: bare p serveren")) == false);
             }

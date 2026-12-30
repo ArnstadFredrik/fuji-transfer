@@ -14,3 +14,12 @@ src-tauri/gen/
 # OS / editor
 .DS_Store
 *.swp
+
+# Lokal konfig / interne filer
+.fuji-transfer/
+interne/
+*.local.json
+
+# Bygg-artefakter
+*.dmg
+*.app

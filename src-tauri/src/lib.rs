@@ -465,7 +465,7 @@ fn start_sync(
 
     let cfg = SyncConfig {
         library_root: expand_dir(&dir),
-        client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
+        client_name: client_name.unwrap_or_else(|| "Skrivebordsapp".into()),
         project: project
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty()),
@@ -500,7 +500,7 @@ fn import_folder(
 
     let cfg = SyncConfig {
         library_root: expand_dir(&dir),
-        client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
+        client_name: client_name.unwrap_or_else(|| "Skrivebordsapp".into()),
         project: Some(project),
         year,
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),
@@ -539,7 +539,7 @@ fn import_files(
 
     let cfg = SyncConfig {
         library_root: expand_dir(&dir),
-        client_name: client_name.unwrap_or_else(|| "Fredriks Mac".into()),
+        client_name: client_name.unwrap_or_else(|| "Skrivebordsapp".into()),
         project: Some(project),
         year,
         inject_url: inject_url.filter(|u| !u.trim().is_empty()),

@@ -13,15 +13,35 @@ X-T1 (2014) har Fujis gamle WiFi-protokoll. Appene fra Fuji er upopulære, og ma
 - [libfuji](https://github.com/petabyt/libfuji) (C, MIT) — reverse-engineert Fujifilm-protokoll (WiFi/USB/BLE). Støtter X-T1 eksplisitt. Submodule (trekker libpict med).
 - [vcam](https://github.com/petabyt/vcam) (LGPL, kun dev/CI) — kamera-emulator slik at vi kan teste hele protokollflyten uten hardware.
 
+## Installere (macOS)
+
+Last ned `Fuji-Transfer_<versjon>_aarch64.dmg` fra
+[Releases](https://github.com/ArnstadFredrik/fuji-transfer/releases), dropp
+appen i Programmer — eller bygg og installer selv:
+
+```bash
+sh scripts/installer-mac.sh
+```
+
 ## Utvikling
 
 ```bash
-git clone --recurse-submodules <repo-url>
+git clone --recurse-submodules https://github.com/ArnstadFredrik/fuji-transfer.git
+cd fuji-transfer
+cp .env.example .env            # fyll inn NPM_TOKEN (read:packages)
 npm install
 npm run tauri dev
 ```
 
-Krever Rust (rustup) og Xcode Command Line Tools.
+Krever Rust (rustup) og Xcode Command Line Tools. Frontend-komponentene
+ligger i den private pakken [`@arnstadfredrik/bilde-ui`](https://github.com/ArnstadFredrik/bilde-inject)
+(GitHub Packages) — `NPM_TOKEN` kreves for `npm install`.
+
+## Release
+
+Push en tag (`git tag v0.0.1 && git push origin v0.0.1`) — workflowen
+`.github/workflows/release.yml` bygger macOS-bundle og legger DMG + APP-zip
+p GitHub Release. Versjonen tas fra taggen.
 
 ## Lisens
 

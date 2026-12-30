@@ -1,0 +1,72 @@
+name: Release
+
+# Bygger macOS-bundle for hver v*-tag og legger DMG + APP-zip
+# p GitHub Release. Versjonen tas fra taggen.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  macOS:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@arnstadfredrik'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+
+      # NPM_TOKEN: repoets .npmrc bruker ${NPM_TOKEN}; setup-node-ens
+      # .npmrc bruker NODE_AUTH_TOKEN — begge settes (PAT med read:packages).
+      - name: Installer npm-avhengigheter
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm ci
+
+      - name: Sett versjon fra taggen
+        run: |
+          VERSJON="${GITHUB_REF_NAME#v}"
+          python3 - "$VERSJON" <<'PY'
+          import json, sys
+          v = sys.argv[1]
+          for sti in ['src-tauri/tauri.conf.json', 'package.json']:
+              c = json.load(open(sti))
+              c['version'] = v
+              json.dump(c, open(sti, 'w'), indent=2, ensure_ascii=False)
+          print('versjon =', v)
+          PY
+
+      - name: Bygg macOS-bundle
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm run tauri build
+
+      - name: Pakk APP-en (for dra-til-Programmer)
+        run: |
+          cd src-tauri/target/release/bundle/macos
+          zip -qry "Fuji-Transfer_${GITHUB_REF_NAME#v}_aarch64.zip" "Fuji Transfer.app"
+
+      - name: Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            src-tauri/target/release/bundle/dmg/*.dmg \
+            src-tauri/target/release/bundle/macos/*.zip

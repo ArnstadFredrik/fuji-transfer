@@ -228,16 +228,18 @@
 	/** Totalfremdrift: importert+ opplastede teller, i fil-steps. */
 	const totalFremdrift = $derived.by(() => {
 		if (app.currentFiles.length === 0) return null;
+		// Kameraet lister antall fr nedlastingen — N er da kjent fra start
+		const total = Math.max(app.kameraTotal ?? 0, app.currentFiles.length) * 2;
 		const poeng = app.currentFiles.reduce((a, f) => {
 			// ferdig=2 (importert+opplastet), importert/hash/laster-opp=1, skipped=2
 			if (f.state === 'ferdig' || f.state === 'skipped') return a + 2;
 			return a + 1;
 		}, 0);
-		return Math.round((poeng * 100) / (app.currentFiles.length * 2));
+		return Math.round((poeng * 100) / total);
 	});
 
 	const totalTekst = $derived.by(() => {
-		const antall = app.currentFiles.length;
+		const antall = Math.max(app.kameraTotal ?? 0, app.currentFiles.length);
 		const lastetOpp = app.currentFiles.filter((f) => f.state === 'ferdig').length;
 		const importert = app.currentFiles.filter((f) => f.state === 'importert').length;
 		if (lastetOpp === antall && antall > 0) return `Alt lastet opp (${antall})`;

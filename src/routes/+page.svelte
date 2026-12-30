@@ -33,6 +33,8 @@
 				addLog(`Koblet til ${app.cameraName}.`);
 				break;
 			case 'listing':
+				app.kameraTotal = ev.count ?? null;
+				app.currentFiles = []; // fersk k
 				app.statusText = `Lister kortet (${ev.count ?? 0} objekter) …`;
 				break;
 			case 'download-started':

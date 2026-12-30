@@ -844,7 +844,7 @@ async fn push_fil(
         .map(|m| m.len())
         .map_err(|e| e.to_string())?;
     let rot = expand_dir(&dir);
-    tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         fc::push_single_file(&inject_url, year, &project, &bilde, &|_| {})
             .map_err(|e| e.to_string())?;
         fc::mark_uploaded_file(&rot, year, &project, &file, size).map_err(|e| e.to_string())?;
@@ -863,6 +863,7 @@ async fn push_fil(
             Some(now_ms()),
         )
         .map_err(|e| e.to_string())?;
+        Ok(())
     })
     .await
     .map_err(|e| format!("trådfeil: {e}"))?

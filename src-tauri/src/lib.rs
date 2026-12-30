@@ -926,6 +926,227 @@ async fn hent_server_bilder(
     .map_err(|e| format!("trådfeil: {e}"))?
 }
 
+/// Hent serverens bilde-hash for ett prosjekt: (subfolder, file, hash).
+/// Krever respons NDJSON med hash-felt (v0.9.7+ server).
+fn hent_server_hashes(
+    inject_url: &str,
+    year: u32,
+    project: &str,
+) -> Result<Vec<(String, String, Option<String>)>, String> {
+    let url = format!(
+        "{}/prosjekt/{year}/{}/bilder",
+        inject_url.trim_end_matches('/'),
+        uri_sikker(project)
+    );
+    let resp = ureq::get(&url)
+        .timeout(std::time::Duration::from_secs(120))
+        .call()
+        .map_err(|e| format!("kunne ikke naa serveren: {e}"))?;
+    if resp.status() != 200 {
+        return Err(format!("serveren svarte {}", resp.status()));
+    }
+    let mut ut = Vec::new();
+    use std::io::BufRead as _;
+    for linje in std::io::BufReader::new(resp.into_reader()).lines() {
+        let linje = linje.map_err(|e| format!("lesefeil: {e}"))?;
+        if linje.trim().is_empty() {
+            continue;
+        }
+        let v: serde_json::Value =
+            serde_json::from_str(&linje).map_err(|e| format!("ugyldig respons: {e}"))?;
+        if v.get("ferdig").is_some() {
+            break;
+        }
+        let subfolder = v
+            .get("subfolder")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let file = v.get("file").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let hash = v.get("hash").and_then(|x| x.as_str()).map(|s| s.to_string());
+        ut.push((subfolder, file, hash));
+    }
+    Ok(ut)
+}
+
+fn slett_logg_sti() -> PathBuf {
+    hjem()
+        .join(".fuji-transfer/logs")
+        .join(format!("slett-{}.log", tid_kort()))
+}
+
+/// Lokal tid (YYYYMMDD-HHMMSS) — macOS `date`.
+fn tid_kort() -> String {
+    let ut = std::process::Command::new("date")
+        .arg("+%Y%m%d-%H%M%S")
+        .output()
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    String::from_utf8_lossy(&ut).trim().to_string()
+}
+
+/// Flytt en sti til macOS papirkurven via Finder (gjenopprettbar, aldri rm).
+fn papirkurv_via_finder(sti: &Path) -> Result<(), String> {
+    let script = format!(
+        "tell application \"Finder\" to delete POSIX file \"{}\"",
+        sti.to_string_lossy()
+    );
+    let ut = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|e| format!("kunne ikke kjoere osascript: {e}"))?;
+    if !ut.status.success() {
+        return Err(format!(
+            "Finder-flytting feilet: {}",
+            String::from_utf8_lossy(&ut.stderr)
+        ));
+    }
+    Ok(())
+}
+
+/// "Slett lokal kopi": hash-sjekk hver lokal fil mot serveren, og ved FULL
+/// match flyttes prosjektmappen til macOS papirkurven (Finder) — aldri rm.
+/// Ved mismatch/utilgjengelig server: ingenting slettes; rapport i loggfil.
+#[tauri::command]
+async fn slett_lokal_kopi(
+    dir: String,
+    year: u32,
+    project: String,
+) -> Result<serde_json::Value, String> {
+    let inject_url = les_innstillingsfil()
+        .get("injectUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if inject_url.is_empty() {
+        return Err("Offline — sletting av lokal kopi krever en lagret server.".into());
+    }
+    let prosjekt_sti = expand_dir(&dir).join(year.to_string()).join(&project);
+    let year_i = year;
+    let project_c = project.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        slett_lokal_kopi_sync(&prosjekt_sti, &inject_url, year_i, &project_c)
+    })
+    .await
+    .map_err(|e| format!("tradfeil: {e}"))?
+}
+
+fn slett_lokal_kopi_sync(
+    prosjekt_sti: &Path,
+    inject_url: &str,
+    year: u32,
+    project: &str,
+) -> Result<serde_json::Value, String> {
+    let mut rapport: Vec<String> = Vec::new();
+
+    // 1) Samle lokale bildefiler (raw/bilde, ikke sidecar)
+    let mut lokale: Vec<(String, String, PathBuf)> = Vec::new();
+    for sub in ["raw", "bilde"] {
+        let sub_dir = prosjekt_sti.join(sub);
+        if let Ok(rd) = std::fs::read_dir(&sub_dir) {
+            for e in rd.flatten() {
+                let navn = e.file_name().to_string_lossy().to_lowercase();
+                if navn.starts_with('.') || navn.ends_with(".xmp") || navn.ends_with(".rrdata") {
+                    continue;
+                }
+                if e.path().is_file() {
+                    lokale.push((
+                        sub.to_string(),
+                        e.file_name().to_string_lossy().to_string(),
+                        e.path(),
+                    ));
+                }
+            }
+        }
+    }
+    if lokale.is_empty() {
+        return Err("Ingen lokale filer  slette (prosjektet mangler lokal kopi allerede?).".into());
+    }
+
+    // 2) Serverens hashes — serveren m svare, ellers avbrytes alt
+    let server = hent_server_hashes(inject_url, year, project)
+        .map_err(|e| format!("Hash-sjekk mot serveren feilet: {e}. Ingenting slettes."))?;
+    let mut server_kart = std::collections::HashMap::new();
+    for (sub, file, hash) in server {
+        server_kart.insert((sub, file), hash);
+    }
+
+    // 3) Sammenlign hver lokal fil mot serverens hash
+    let mut mismatch = 0usize;
+    for (sub, file, sti) in &lokale {
+        let server_hash = server_kart
+            .get(&(sub.clone(), file.clone()))
+            .and_then(|h| h.clone());
+        let Some(server_hash) = server_hash else {
+            rapport.push(format!("MISMATCH {sub}/{file}: finnes ikke p serveren"));
+            mismatch += 1;
+            continue;
+        };
+        match fc::sha256_fil(sti) {
+            Ok(l) if l != server_hash => {
+                rapport.push(format!("MISMATCH {sub}/{file}: lokal og server-hash er ulike"));
+                mismatch += 1;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                rapport.push(format!("FEIL {sub}/{file}: kunne ikke lese filen ({e})"));
+                mismatch += 1;
+            }
+        }
+    }
+
+    // 4) Mismatch -> ingenting slettes; rapport i loggfil
+    if mismatch > 0 {
+        let logg_sti = slett_logg_sti();
+        std::fs::create_dir_all(logg_sti.parent().unwrap()).ok();
+        let innhold = format!(
+            "Sletting av lokal kopi avbrutt {}\nProsjekt: {}/{}\nLokale filer: {}\nMismatch: {}\n\n{}\n",
+            tid_kort(),
+            year,
+            project,
+            lokale.len(),
+            mismatch,
+            rapport.join("\n")
+        );
+        std::fs::write(&logg_sti, innhold).map_err(|e| format!("kunne ikke skrive rapport: {e}"))?;
+        return Ok(serde_json::json!({
+            "slettet": false,
+            "rapport": logg_sti.to_string_lossy(),
+            "mismatch": mismatch
+        }));
+    }
+
+    // 5) Full match: prosjektmappen til papirkurven via Finder
+    papirkurv_via_finder(prosjekt_sti)?;
+
+    // 6) Katalogen: lokal kopi borte (server-kopien bestar)
+    let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE prosjekt SET lokal_sti = NULL WHERE ar = ?1 AND navn = ?2",
+        rusqlite::params![year as i64, project],
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(serde_json::json!({"slettet": true, "antall": lokale.len()}))
+}
+
+/// Vis en fil/logg i Finder (for "pne logg"-knappen i toasts).
+#[tauri::command]
+fn apne_i_finder(sti: String) -> Result<(), String> {
+    let script = format!(
+        "tell application \"Finder\" to reveal POSIX file \"{}\"\nactivate application \"Finder\"",
+        sti
+    );
+    let ut = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !ut.status.success() {
+        return Err(String::from_utf8_lossy(&ut.stderr).to_string());
+    }
+    Ok(())
+}
+
 fn uri_sikker(navn: &str) -> String {
     // Behold trygge tegn (inkl. æøå — SvelteKit tåler rå UTF-8 i stien),
     // prosent-kod resten byte for byte. MELLOMROM må kodes (%20): en URL
@@ -1494,6 +1715,8 @@ pub fn run() {
             bilde_hash,
             vis_hovedvindu,
             katalog_status,
+            slett_lokal_kopi,
+            apne_i_finder,
             server_roter,
             cancel_sync,
             sync_running,

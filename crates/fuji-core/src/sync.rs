@@ -947,20 +947,31 @@ pub fn run_camera_sync(
             }
         }
 
-        // Fortløpende push av det som ligger lokalt og ikke er lastet opp
-        // (bare med valgt prosjekt — staging flyttes og pushes ved valg)
-        if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
-            let (p, f2) = push_pending_project(&cfg.library_root, year, p, url, on_event)?;
-            uploaded += p;
-            failed += f2;
-        }
     }
 
-    // Last opp resten som står igjen (f.eks. avbrutte tidligere økter)
-    if let (Some(url), Some(p)) = (&cfg.inject_url, &project) {
-        let (p, f2) = push_pending_project(&cfg.library_root, year, p, url, on_event)?;
-        uploaded += p;
-        failed += f2;
+    // Opplastingen skjer i upload-trden (parallelt med nedlastingen) —
+    // import-lkken blokkeres aldri av hashing/opplasting.
+    drop(push_tx);
+    if let Some(h) = upload_trd {
+        loop {
+            while let Ok(ev) = ev_rx.try_recv() {
+                on_event(ev);
+            }
+            if h.is_finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        while let Ok(ev) = ev_rx.try_recv() {
+            on_event(ev);
+        }
+        match h.join() {
+            Ok((u, f2)) => {
+                uploaded += u;
+                failed += f2;
+            }
+            Err(_) => failed += 1,
+        }
     }
 
     // Oppdater server-treet hvis vi er online

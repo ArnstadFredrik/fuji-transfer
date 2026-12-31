@@ -1098,21 +1098,29 @@ fn tid_kort() -> String {
 
 /// Flytt en sti til macOS papirkurven via Finder (gjenopprettbar, aldri rm).
 fn papirkurv_via_finder(sti: &Path) -> Result<(), String> {
-    let script = format!(
-        "tell application \"Finder\" to delete POSIX file \"{}\"",
-        sti.to_string_lossy()
-    );
-    let ut = std::process::Command::new("osascript")
-        .args(["-e", &script])
-        .output()
-        .map_err(|e| format!("kunne ikke kjoere osascript: {e}"))?;
-    if !ut.status.success() {
-        return Err(format!(
-            "Finder-flytting feilet: {}",
-            String::from_utf8_lossy(&ut.stderr)
-        ));
+    // Native FileManager.trashItem (trash-crate) — rask; Finder-AppleScript
+    // tok 30+ sekunder for et prosjekt og ga en fryst-opplevelse.
+    match trash::delete(sti) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            eprintln!("[slett] trash-crate feilet ({e}) — fallback til Finder");
+            let script = format!(
+                "tell application \"Finder\" to delete POSIX file \"{}\"",
+                sti.to_string_lossy()
+            );
+            let ut = std::process::Command::new("osascript")
+                .args(["-e", &script])
+                .output()
+                .map_err(|err| format!("kunne ikke kjoere osascript: {err}"))?;
+            if !ut.status.success() {
+                return Err(format!(
+                    "Finder-flytting feilet: {}",
+                    String::from_utf8_lossy(&ut.stderr)
+                ));
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 /// "Slett lokal kopi": hash-sjekk hver lokal fil mot serveren, og ved FULL

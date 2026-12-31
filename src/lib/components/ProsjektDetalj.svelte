@@ -73,6 +73,8 @@
 			(p) => app.detalj && p.name === app.detalj.name && p.year === app.detalj.year
 		) ?? null
 	);
+	/** Raden har en FAKTISK lokal kopi (filene ligger p disken). */
+	const harLokalKopi = $derived(lokalKopi !== null && (lokalKopi.files ?? 0) > 0);
 	let bilderKilde = $state<'server' | 'lokal'>('lokal');
 	/** Nøkler (subfolder/file) for bildene som ligger lokalt — brukes til
 	 * å skille lokale fra server-only bilder i utfyllingen. */
@@ -130,6 +132,13 @@
 			if (r.slettet) {
 				addLog(`Lokal kopi slettet (${r.antall ?? 0} filer) — prosjektet vises fra serveren.`);
 				slettApen = false;
+				// Prosjektlisten: lokal kopi er borte — raden er n server-only
+				try {
+					app.projects = await invoke('list_projects', { dir: app.dir });
+				} catch {
+					// 60 s-refreshen tar det uansett
+				}
+				if (app.detalj) app.detalj = { ...app.detalj, onServer: true };
 				await hentBilder();
 			} else {
 				slettRapport = r.rapport ?? '';
@@ -346,7 +355,7 @@
 		bilder = [];
 		viewerApen = false;
 		try {
-			if (lokalKopi) {
+			if (harLokalKopi) {
 				// LOKAL FØRST: bildene ligger på disken — lokale previews er
 				// umiddelbare og hentes fra disk, ikke over nett.
 				bilderKilde = 'lokal';
@@ -398,7 +407,7 @@
 			}
 		} catch (e) {
 			// Serveren kan være utilgjengelig — fall tilbake til lokalt bibliotek
-			if (lokalKopi) {
+			if (harLokalKopi) {
 				addLog(`Serveren svarer ikke (${e}) — viser lokale filer.`);
 				bilderKilde = 'lokal';
 				bilder = await hentLokaleBilder();

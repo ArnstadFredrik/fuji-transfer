@@ -665,6 +665,8 @@ async fn refresh_tree(app: AppHandle, _dir: String, inject_url: String) -> Resul
 
 #[tauri::command]
 fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, String> {
+    let start = std::time::Instant::now();
+    eprintln!("[list_projects] start {dir}");
     let library_root = expand_dir(&dir);
     let online = !les_innstillingsfil()
         .get("injectUrl")
@@ -694,6 +696,7 @@ fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, S
         })
         .map(|r| r.filter_map(|x| x.ok()).collect())
         .map_err(|e| e.to_string())?;
+    eprintln!("[list_projects] scan+db ferdig p {} ms", start.elapsed().as_millis());
     let mut ut = Vec::new();
     for (ar, navn, on_server, lokal_sti) in rader {
         // lokal_sti valideres mot NVRENDE biblioteksrot: etter bytte/omdping
@@ -734,6 +737,7 @@ fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, S
             on_server: on_server == 1,
         });
     }
+    eprintln!("[list_projects] ferdig p {} ms", start.elapsed().as_millis());
     Ok(ut)
 }
 
@@ -956,7 +960,10 @@ async fn hent_server_bilder(
     project: String,
     on_bilde: tauri::ipc::Channel<serde_json::Value>,
 ) -> Result<usize, String> {
-    husk_biblioteksrot("");
+    // NB: nullstiller IKKE biblioteksroten her (tidligere husk("")) — tom
+    // rot brt previews og bibliotekskall i senere kall.
+    let start = std::time::Instant::now();
+    eprintln!("[hent_server_bilder] start {} {}", year, project);
     tauri::async_runtime::spawn_blocking(move || {
         let url = format!(
             "{}/prosjekt/{year}/{}/bilder",
@@ -996,6 +1003,7 @@ async fn hent_server_bilder(
                 .map_err(|e| format!("kunne ikke sende bilde: {e}"))?;
             antall += 1;
         }
+        eprintln!("[hent_server_bilder] ferdig: {} bilder p {} ms", antall, start.elapsed().as_millis());
         Ok(antall)
     })
     .await

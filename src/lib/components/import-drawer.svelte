@@ -390,19 +390,6 @@
 			{/if}
 		{/snippet}
 		{#snippet verktoy()}
-			{#if visInnstillinger !== null}
-				<div class="samtidighet-popover" role="dialog" aria-label="Opplastingsinnstillinger">
-					<label>
-						Opplastinger samtidig
-						<select bind:value={app.opplastingsSamtidighet} aria-label="Samtidige opplastinger">
-							{#each [1, 2, 3, 4, 5] as n}
-								<option value={n}>{n}</option>
-							{/each}
-						</select>
-					</label>
-					<p class="hint">Standard 3. Lagres i innstillingene.</p>
-				</div>
-			{/if}
 			<button
 				class="lukk"
 				aria-label="Opplastingsinnstillinger"
@@ -418,6 +405,19 @@
 			{/if}
 		{/snippet}
 		{#snippet under()}
+			{#if visInnstillinger !== null}
+				<div class="samtidighet-rad" role="group" aria-label="Opplastingsinnstillinger">
+					<label>
+						Opplastinger samtidig
+						<select bind:value={app.opplastingsSamtidighet} aria-label="Samtidige opplastinger">
+							{#each [1, 2, 3, 4, 5] as n}
+								<option value={n}>{n}</option>
+							{/each}
+						</select>
+					</label>
+					<span class="hint">Standard 3. Lagres i innstillingene.</span>
+				</div>
+			{/if}
 			<!-- Status i toppen: synlig også når draweren er minimert -->
 			{#if app.currentFiles.length > 0}
 				<div class="statusfelt">
@@ -781,27 +781,20 @@
 		color: var(--ui-muted-foreground);
 	}
 
-	.samtidighet-popover {
-		position: fixed;
-		top: 52px;
-		right: 14px;
-		z-index: 10;
-		background: var(--ui-card, #1a1a1a);
-		border: 1px solid var(--ui-border, #333);
-		border-radius: 10px;
-		padding: 10px 12px;
+	.samtidighet-rad {
 		display: flex;
-		flex-direction: column;
-		gap: 6px;
+		align-items: center;
+		gap: 10px;
+		padding: 6px 14px;
 		font-size: 12px;
-		box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+		border-bottom: 1px solid var(--ui-border, #333);
 	}
-	.samtidighet-popover label {
+	.samtidighet-rad label {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 	}
-	.samtidighet-popover select {
+	.samtidighet-rad select {
 		background: var(--ui-background, #111);
 		color: var(--ui-foreground, #eee);
 		border: 1px solid var(--ui-border, #333);

@@ -643,6 +643,7 @@ pub fn push_all_pending(
 /* ---------------- prosjektliste ---------------- */
 
 #[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectInfo {
     pub year: u32,
     pub name: String,

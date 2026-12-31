@@ -377,6 +377,7 @@
 				}
 			} else if (app.detalj.onServer && erOnline()) {
 				bilderKilde = 'server';
+				loggPersist(`hent_server_bilder START (detalj=${app.detalj.year}/${app.detalj.name}, url=${app.injectUrl})`);
 				// Rust sender hvert bilde via Channel idet NDJSON-linjen
 				// ankommer — grid-et bygges fortløpende uten å blokkere
 				const kanal = new Channel<Bilde>();
@@ -405,12 +406,14 @@
 						console.error(tekst);
 					}
 				};
-				await invoke<number>('hent_server_bilder', {
+				const antall = await invoke<number>('hent_server_bilder', {
 					injectUrl: app.injectUrl,
 					year: app.detalj.year,
 					project: app.detalj.name,
 					onBilde: kanal
 				});
+				loggPersist(`hent_server_bilder FERDIG: ${antall} bilder`);
+				addLog(`Server-strm ferdig: ${antall} bilder`);
 			} else {
 				bilderKilde = 'lokal';
 				bilder = await hentLokaleBilder();
@@ -424,6 +427,7 @@
 			} else {
 				feiltekst = String(e);
 			}
+			loggPersist(`hentBilder catch: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
 		} finally {
 			laster = false;
 		}

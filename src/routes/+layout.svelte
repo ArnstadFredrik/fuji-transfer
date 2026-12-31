@@ -13,6 +13,11 @@
 
 	let { children }: LayoutProps = $props();
 
+	// DIAGNOSE: hver layout-mount logges persistert
+	$effect(() => {
+		loggPersist(`layout-mount ${Date.now()}`);
+	});
+
 	// Global sikkerhetsnett: uhndterte feiler/rejections logges i stedet
 	// for  bli stille kastet videre til SvelteKit-feilstaten.
 	if (typeof window !== 'undefined') {

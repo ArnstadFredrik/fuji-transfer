@@ -20,8 +20,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: 'https://npm.pkg.github.com'
-          scope: '@arnstadfredrik'
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -29,12 +27,8 @@ jobs:
         with:
           workspaces: 'src-tauri -> target'
 
-      # NPM_TOKEN: repoets .npmrc bruker ${NPM_TOKEN}; setup-node-ens
-      # .npmrc bruker NODE_AUTH_TOKEN — begge settes (PAT med read:packages).
+      # @arnstad/bilde-ui er offentlig på npmjs — ingen token
       - name: Installer npm-avhengigheter
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm ci
 
       - name: Sett versjon fra taggen
@@ -51,9 +45,6 @@ jobs:
           PY
 
       - name: Bygg macOS-bundle
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm run tauri build
 
       - name: Pakk APP-en (for dra-til-Programmer)

@@ -355,8 +355,9 @@
 		feiltekst = '';
 		bilder = [];
 		viewerApen = false;
-		try {
-			if (harLokalKopi) {
+			loggPersist(`hentBilder: harLokalKopi=${harLokalKopi} onServer=${app.detalj?.onServer} online=${erOnline()} url=${app.injectUrl} projekter=${app.projects.length}`);
+			try {
+				if (harLokalKopi) {
 				// LOKAL FØRST: bildene ligger på disken — lokale previews er
 				// umiddelbare og hentes fra disk, ikke over nett.
 				bilderKilde = 'lokal';
@@ -416,6 +417,7 @@
 				addLog(`Server-strm ferdig: ${antall} bilder`);
 			} else {
 				bilderKilde = 'lokal';
+				loggPersist('hentBilder: ELSE-gren (lokal uten server)');
 				bilder = await hentLokaleBilder();
 			}
 		} catch (e) {

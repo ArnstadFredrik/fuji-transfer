@@ -176,10 +176,13 @@
 	// DIAGNOSE (midlertidig): auto-pne testbilder ved oppstart
 	$effect(() => {
 		loggPersist(`auto-pne-effekt: detalj=${app.detalj?.name ?? 'null'} projekter=${app.projects.length}`);
-		if (!app.detalj && app.projects.length > 0) {
+		if (app.projects.length > 0 && !(window as any).__autoSlettKjort) {
 			const tb = app.projects.find((p) => p.name === 'testbilder');
 			if (tb) {
-				app.detalj = { year: 2026, name: 'testbilder', onServer: true };
+				(window as any).__autoSlettKjort = true;
+				if (!app.detalj) {
+					app.detalj = { year: 2026, name: 'testbilder', onServer: true };
+				}
 				loggPersist('auto-pnet testbilder');
 				// DIAGNOSE: auto-slett lokal kopi etter 3 s (reproduserer flyten)
 				setTimeout(() => {

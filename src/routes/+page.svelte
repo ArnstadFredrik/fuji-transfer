@@ -166,7 +166,7 @@
 		}
 		try {
 			app.projects = await invoke('list_projects', { dir: app.dir });
-			loggPersist(`refreshProjects: ${app.projects.length} prosjekter`);
+			loggPersist(`refreshProjects: ${JSON.stringify(app.projects)}`);
 		} catch (e) {
 			loggPersist(`refreshProjects FEIL: ${e}`);
 			addLog(`Kunne ikke liste prosjekter: ${e}`);

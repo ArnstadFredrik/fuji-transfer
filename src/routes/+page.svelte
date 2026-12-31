@@ -4,6 +4,7 @@
 	import {
 		app,
 		addLog,
+		loggPersist,
 		startJobb,
 		avsluttJobb,
 		erOnline,
@@ -159,10 +160,15 @@
 	}
 
 	async function refreshProjects() {
-		if (!app.dir) return;
+		if (!app.dir) {
+			loggPersist('refreshProjects: app.dir tom — avbryter');
+			return;
+		}
 		try {
 			app.projects = await invoke('list_projects', { dir: app.dir });
+			loggPersist(`refreshProjects: ${app.projects.length} prosjekter`);
 		} catch (e) {
+			loggPersist(`refreshProjects FEIL: ${e}`);
 			addLog(`Kunne ikke liste prosjekter: ${e}`);
 		}
 	}
@@ -244,6 +250,7 @@
 			app.clientName = i.clientName ?? app.clientName;
 			app.yearText = i.yearText ?? '';
 			app.opplastingsSamtidighet = Math.min(5, Math.max(1, i.samtidighet ?? 3));
+			loggPersist(`innstillinger lest: dir=${app.dir} url=${app.injectUrl}`);
 			if (!app.dir) {
 				invoke<string>('default_dir').then((d) => {
 					if (!app.dir) app.dir = d;

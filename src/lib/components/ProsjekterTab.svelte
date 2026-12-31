@@ -279,16 +279,7 @@
 		flex: 1;
 	}
 
-	.status-merke {
-		font-size: 0.75rem;
-		color: var(--ui-muted-foreground);
-		flex: none;
-	}
 
-	.status-merke.ok {
-		color: var(--ui-primary);
-		font-weight: 600;
-	}
 
 	.chip {
 		font-size: 0.72rem;

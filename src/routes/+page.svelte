@@ -181,6 +181,20 @@
 			if (tb) {
 				app.detalj = { year: 2026, name: 'testbilder', onServer: true };
 				loggPersist('auto-pnet testbilder');
+				// DIAGNOSE: auto-slett lokal kopi etter 3 s (reproduserer flyten)
+				setTimeout(() => {
+					loggPersist('AUTO-SLETT: starter slett_lokal_kopi');
+					invoke<{ slettet: boolean; antall?: number; mismatch?: number; rapport?: string }>(
+						'slett_lokal_kopi',
+						{ dir: app.dir, year: 2026, project: 'testbilder' }
+					)
+						.then((r) => {
+							loggPersist(`AUTO-SLETT ferdig: ${JSON.stringify(r)}`);
+						})
+						.catch((e) => {
+							loggPersist(`AUTO-SLETT FEIL: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+						});
+				}, 3000);
 			}
 		}
 	});

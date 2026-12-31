@@ -173,6 +173,18 @@
 		}
 	}
 
+	// DIAGNOSE (midlertidig): auto-pne testbilder ved oppstart
+	$effect(() => {
+		loggPersist(`auto-pne-effekt: detalj=${app.detalj?.name ?? 'null'} projekter=${app.projects.length}`);
+		if (!app.detalj && app.projects.length > 0) {
+			const tb = app.projects.find((p) => p.name === 'testbilder');
+			if (tb) {
+				app.detalj = { year: 2026, name: 'testbilder', onServer: true };
+				loggPersist('auto-pnet testbilder');
+			}
+		}
+	});
+
 	async function loadServerTree() {
 		if (!app.dir) return;
 		// Online: hent live frst (cacher i katalogen), les s fra db

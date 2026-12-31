@@ -619,8 +619,13 @@
 			{#if bilderKilde === 'server'}
 				<span class="kilde-merke" title="Ingen lokal kopi — bildene vises fra serveren">Fra serveren</span>
 			{/if}
-			{#if app.detalj?.onServer && erOnline() && lokalKopi}
-				<Button class="liten fare" onclick={() => (slettApen = true)} disabled={sletter}>
+			{#if erOnline() && bilderKilde === 'lokal' && prosjektOpplast && prosjektOpplast.total > 0 && prosjektOpplast.opplastet >= prosjektOpplast.total}
+				<Button
+					class="liten fare"
+					onclick={() => (slettApen = true)}
+					disabled={sletter}
+					title="Sletter den lokale kopien — krever at alle filer er verifisert mot serveren"
+				>
 					Slett lokal kopi
 				</Button>
 			{/if}

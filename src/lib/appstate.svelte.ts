@@ -265,6 +265,16 @@ export function erOnline(): boolean {
 	return app.injectUrl.trim().length > 0;
 }
 
+/** Persistert feillogg: frontend.log i ~/.fuji-transfer — overlever
+ * krsj/omstart (addLog er kun in-memory). Feiler stille. */
+export function loggPersist(tekst: string) {
+	try {
+		void invoke('logg_linje', { tekst });
+	} catch {
+		/* logging skal aldri kaste */
+	}
+}
+
 export function addLog(text: string) {
 	const time = new Date().toLocaleTimeString('nb-NO', {
 		hour: '2-digit',

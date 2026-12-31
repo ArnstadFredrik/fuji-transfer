@@ -18,6 +18,7 @@
 		addLog,
 		avsluttJobb,
 		erOnline,
+		loggPersist,
 		serverMetaCache,
 		META_CACHE_FERSK_MS,
 		prosjektUrl,
@@ -380,20 +381,29 @@
 				// ankommer — grid-et bygges fortløpende uten å blokkere
 				const kanal = new Channel<Bilde>();
 				kanal.onmessage = (b) => {
-					bilder.push({
-						file: b.file,
-						subfolder: b.subfolder,
-						raw: b.raw,
-						rating: b.rating,
-						flag: b.flag,
-						tags: b.tags,
-						rotasjon: b.rotasjon ?? 0,
-						src: serverPreviewUrl(b),
-						duplikatAv: b.duplikatAv ?? null,
-						kilde: 'server',
-						opplastet: true,
-						meta_endret_ms: b.meta_endret_ms ?? 0
-					});
+					// Feil i render-path her drepte tidligere hele visningen
+					// (stille fryse) — fang, logg og fortsett strmmen.
+					try {
+						bilder.push({
+							file: b.file,
+							subfolder: b.subfolder,
+							raw: b.raw,
+							rating: b.rating,
+							flag: b.flag,
+							tags: b.tags,
+							rotasjon: b.rotasjon ?? 0,
+							src: serverPreviewUrl(b),
+							duplikatAv: b.duplikatAv ?? null,
+							kilde: 'server',
+							opplastet: true,
+							meta_endret_ms: b.meta_endret_ms ?? 0
+						});
+					} catch (e) {
+						const tekst = `Kanalfeil for ${b.file ?? '?'}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`;
+						addLog(tekst);
+						loggPersist(tekst);
+						console.error(tekst);
+					}
 				};
 				await invoke<number>('hent_server_bilder', {
 					injectUrl: app.injectUrl,

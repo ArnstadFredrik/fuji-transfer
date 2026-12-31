@@ -1214,6 +1214,24 @@ fn slett_lokal_kopi_sync(
     Ok(serde_json::json!({"slettet": true, "antall": lokale.len()}))
 }
 
+/// Frontend-feillogg: append til ~/.fuji-transfer/frontend.log —
+/// overlever krsj/omstart (addLog i JS er kun in-memory).
+#[tauri::command]
+fn logg_linje(tekst: String) {
+    let sti = innstillinger_sti()
+        .parent()
+        .map(|p| p.join("frontend.log"))
+        .unwrap_or_else(|| std::path::PathBuf::from("frontend.log"));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(sti) {
+        use std::io::Write as _;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{ts}] {tekst}");
+    }
+}
+
 /// Vis en fil/logg i Finder (for "pne logg"-knappen i toasts).
 #[tauri::command]
 fn apne_i_finder(sti: String) -> Result<(), String> {
@@ -1804,6 +1822,7 @@ pub fn run() {
             vis_hovedvindu,
             katalog_status,
             slett_lokal_kopi,
+            logg_linje,
             apne_i_finder,
             server_roter,
             cancel_sync,

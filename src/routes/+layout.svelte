@@ -5,7 +5,7 @@
 	import ImportDrawer from '#lib/components/import-drawer.svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-	import { app, addLog, avsluttJobb, erIGang, erOnline, startJobb } from '#lib/appstate.svelte';
+	import { app, addLog, avsluttJobb, erIGang, erOnline, loggPersist, startJobb } from '#lib/appstate.svelte';
 	import '@ui-sdk/core/web.css';
 	import '@arnstad/bilde-ui/tema.css';
 	import '../app.css';
@@ -18,11 +18,14 @@
 	if (typeof window !== 'undefined') {
 		window.addEventListener('unhandledrejection', (e) => {
 			const r = e.reason;
-			addLog(`Uhandtert feil: ${r instanceof Error ? r.stack ?? r.message : String(r)}`);
+			const tekst = r instanceof Error ? r.stack ?? r.message : String(r);
+			addLog(`Uhandtert feil: ${tekst}`);
+			loggPersist(`unhandledrejection: ${tekst}`);
 			console.error('Uhandtert rejection:', r);
 		});
 		window.addEventListener('error', (e) => {
 			addLog(`Klientfeil: ${e.message} (${e.filename}:${e.lineno})`);
+			loggPersist(`error: ${e.message} (${e.filename}:${e.lineno})`);
 			console.error('Klientfeil:', e.error ?? e.message);
 		});
 	}

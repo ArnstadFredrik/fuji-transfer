@@ -6,8 +6,10 @@
 		ChevronRightIcon,
 		CopyIcon,
 		LoaderCircleIcon,
+		RefreshCwIcon,
 		RotateCcwIcon,
-		RotateCwIcon
+		RotateCwIcon,
+		Trash2Icon
 	} from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/svelte/dialog';
@@ -100,6 +102,15 @@
 					(s) => s.prosjekt === app.detalj!.name && (s.year === null || s.year === app.detalj!.year)
 				) ?? null
 			: null
+	);
+
+	/** Slett-kriteriene: lokal kopi vises, alt opplastet, online. */
+	const kanSlette = $derived(
+		erOnline() &&
+			bilderKilde === 'lokal' &&
+			prosjektOpplast !== null &&
+			prosjektOpplast.total > 0 &&
+			prosjektOpplast.opplastet >= prosjektOpplast.total
 	);
 
 	/** Slett-lokal-kopi-flyten (fase 3): modal + rapport. */
@@ -596,14 +607,29 @@
 			]}
 		/>
 		{#if kanVise}
-			<Button
-				class="liten"
-				onclick={hentBilder}
-				disabled={laster}
-				title="Les bildene og vurderingene på nytt fra disk og server"
-			>
-				{laster ? 'Laster …' : `Oppdater (${bilder.length})`}
-			</Button>
+			<div class="topp-handlinger">
+				<Button
+					class="liten"
+					onclick={hentBilder}
+					disabled={laster}
+					title="Les bildene og vurderingene på nytt fra disk og server"
+				>
+					<RefreshCwIcon class={laster ? "snurr" : ""} size={14} aria-hidden="true" />
+					{laster ? 'Laster …' : 'Oppdater'}
+					<span class="chip" data-slot="chip">{bilder.length}</span>
+				</Button>
+				<Button
+					class="liten fare ikon-knapp"
+					onclick={() => (slettApen = true)}
+					disabled={!kanSlette || sletter}
+					title={kanSlette
+						? 'Sletter den lokale kopien — alle filer verifiseres mot serveren først'
+						: 'Kan bare slettes når alle filer er opplastet til serveren'}
+					aria-label="Slett lokal kopi"
+				>
+					<Trash2Icon size={14} aria-hidden="true" />
+				</Button>
+			</div>
 		{/if}
 	</div>
 
@@ -619,16 +645,7 @@
 			{#if bilderKilde === 'server'}
 				<span class="kilde-merke" title="Ingen lokal kopi — bildene vises fra serveren">Fra serveren</span>
 			{/if}
-			{#if erOnline() && bilderKilde === 'lokal' && prosjektOpplast && prosjektOpplast.total > 0 && prosjektOpplast.opplastet >= prosjektOpplast.total}
-				<Button
-					class="liten fare"
-					onclick={() => (slettApen = true)}
-					disabled={sletter}
-					title="Sletter den lokale kopien — krever at alle filer er verifisert mot serveren"
-				>
-					Slett lokal kopi
-				</Button>
-			{/if}
+
 			{#if avvisteCount > 0 || valgteCount > 0}
 				<span class="tellelinje">
 					{#if valgteCount > 0}<span class="valgt-teller">⚑ {valgteCount} valgt</span>{/if}
@@ -819,7 +836,25 @@
 	.topp {
 		display: flex;
 		align-items: center;
+		justify-content: space-between;
 		gap: 0.75rem;
+	}
+	.topp-handlinger {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.topp .chip {
+		font-size: 0.72rem;
+		border: 1px solid var(--ui-border);
+		border-radius: 999px;
+		padding: 0.05rem 0.5rem;
+		font-weight: 600;
+	}
+	
+	.topp :global(button.fare:disabled) {
+		opacity: 0.35;
+		cursor: not-allowed;
 	}
 
 	.verktoy span.hint {

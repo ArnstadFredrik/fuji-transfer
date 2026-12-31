@@ -13,6 +13,20 @@
 
 	let { children }: LayoutProps = $props();
 
+	// Global sikkerhetsnett: uhndterte feiler/rejections logges i stedet
+	// for  bli stille kastet videre til SvelteKit-feilstaten.
+	if (typeof window !== 'undefined') {
+		window.addEventListener('unhandledrejection', (e) => {
+			const r = e.reason;
+			addLog(`Uhandtert feil: ${r instanceof Error ? r.stack ?? r.message : String(r)}`);
+			console.error('Uhandtert rejection:', r);
+		});
+		window.addEventListener('error', (e) => {
+			addLog(`Klientfeil: ${e.message} (${e.filename}:${e.lineno})`);
+			console.error('Klientfeil:', e.error ?? e.message);
+		});
+	}
+
 // Toast ved fullførte/feilede opplastingsjobber (koblet til jobblisten).
 let toasts = $state<{ id: number; status: 'ferdig' | 'feil'; tittel: string; detalj?: string }[]>([]);
 let sett = new Map<number, string>();

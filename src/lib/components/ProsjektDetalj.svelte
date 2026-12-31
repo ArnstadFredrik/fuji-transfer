@@ -213,21 +213,22 @@
 			for (const b of cachet.bilder) mergeServerMeta(b);
 			return;
 		}
-		const kanal = new Channel<Bilde>();
-		kanal.onmessage = (b) => {
-			mergeServerMeta(b);
-			// Hold cache fersk mens strømmen kommer (samme data, kun meta)
-			if (!serverMetaCache[cacheNokkel]) serverMetaCache[cacheNokkel] = { hentet: Date.now(), bilder: [] };
-			serverMetaCache[cacheNokkel].bilder.push(b);
-		};
-		invoke<number>('hent_server_bilder', {
+		invoke<Bilde[]>('hent_server_bilder', {
 			injectUrl: app.injectUrl,
 			year: app.detalj.year,
-			project: app.detalj.name,
-			onBilde: kanal
-		}).catch(() => {
-			// Serveren kan være utilgjengelig — neste runde prøver igjen
-		});
+			project: app.detalj.name
+		})
+			.then((liste) => {
+				// Hold cache fersk mens strømmen kommer (samme data, kun meta)
+				if (!serverMetaCache[cacheNokkel]) serverMetaCache[cacheNokkel] = { hentet: Date.now(), bilder: [] };
+				for (const b of liste) {
+					mergeServerMeta(b);
+					serverMetaCache[cacheNokkel].bilder.push(b);
+				}
+			})
+			.catch(() => {
+				// Serveren kan være utilgjengelig — neste runde prøver igjen
+			});
 	}
 
 	function bildeFinnesIkkeLokalt(b: Bilde): boolean {
@@ -313,8 +314,12 @@
 	 * (async — appen er allerede brukbar med lokale previews). */
 	async function fyllUtFraServer() {
 		if (!app.detalj) return;
-		const kanal = new Channel<Bilde>();
-		kanal.onmessage = (b) => {
+		const liste = await invoke<Bilde[]>('hent_server_bilder', {
+			injectUrl: app.injectUrl,
+			year: app.detalj.year,
+			project: app.detalj.name
+		});
+		for (const b of liste) {
 			const nokkel = `${b.subfolder}/${b.file}`;
 			if (lokaleNokler.has(nokkel)) {
 				// Finnes lokalt — bare duplikat-info kan komme fra serveren
@@ -324,7 +329,7 @@
 				if (eksisterende && b.duplikatAv && !eksisterende.duplikatAv) {
 					eksisterende.duplikatAv = b.duplikatAv;
 				}
-				return;
+				continue;
 			}
 			bilder.push({
 				file: b.file,
@@ -340,13 +345,7 @@
 				opplastet: true,
 				meta_endret_ms: b.meta_endret_ms ?? 0
 			});
-		};
-		await invoke<number>('hent_server_bilder', {
-			injectUrl: app.injectUrl,
-			year: app.detalj.year,
-			project: app.detalj.name,
-			onBilde: kanal
-		});
+		}
 	}
 
 	async function hentBilder() {
@@ -381,10 +380,14 @@
 				loggPersist(`hent_server_bilder START (detalj=${app.detalj.year}/${app.detalj.name}, url=${app.injectUrl})`);
 				// Rust sender hvert bilde via Channel idet NDJSON-linjen
 				// ankommer — grid-et bygges fortløpende uten å blokkere
-				const kanal = new Channel<Bilde>();
-				kanal.onmessage = (b) => {
-					// Feil i render-path her drepte tidligere hele visningen
-					// (stille fryse) — fang, logg og fortsett strmmen.
+				// Alle bildene i ett invoke-svar: Channel-send fra
+				// spawn_blocking kunne henge/deadlocke mot WebKit.
+				const liste = await invoke<Bilde[]>('hent_server_bilder', {
+					injectUrl: app.injectUrl,
+					year: app.detalj.year,
+					project: app.detalj.name
+				});
+				for (const b of liste) {
 					try {
 						bilder.push({
 							file: b.file,
@@ -401,20 +404,14 @@
 							meta_endret_ms: b.meta_endret_ms ?? 0
 						});
 					} catch (e) {
-						const tekst = `Kanalfeil for ${b.file ?? '?'}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`;
+						const tekst = `Kortfeil for ${b.file ?? '?'}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`;
 						addLog(tekst);
 						loggPersist(tekst);
 						console.error(tekst);
 					}
-				};
-				const antall = await invoke<number>('hent_server_bilder', {
-					injectUrl: app.injectUrl,
-					year: app.detalj.year,
-					project: app.detalj.name,
-					onBilde: kanal
-				});
-				loggPersist(`hent_server_bilder FERDIG: ${antall} bilder`);
-				addLog(`Server-strm ferdig: ${antall} bilder`);
+				}
+				loggPersist(`hent_server_bilder FERDIG: ${liste.length} bilder`);
+				addLog(`Server-strm ferdig: ${liste.length} bilder`);
 			} else {
 				bilderKilde = 'lokal';
 				loggPersist('hentBilder: ELSE-gren (lokal uten server)');

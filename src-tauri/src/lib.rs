@@ -958,13 +958,15 @@ async fn hent_server_bilder(
     inject_url: String,
     year: u32,
     project: String,
-    on_bilde: tauri::ipc::Channel<serde_json::Value>,
-) -> Result<usize, String> {
+) -> Result<Vec<serde_json::Value>, String> {
     // NB: nullstiller IKKE biblioteksroten her (tidligere husk("")) — tom
     // rot brt previews og bibliotekskall i senere kall.
+    // Returnerer ALLE bilder i ett svar: Tauri-Channel-send fra
+    // spawn_blocking kunne henge/deadlocke mot WebKit og frys appen.
     let start = std::time::Instant::now();
     eprintln!("[hent_server_bilder] start {} {}", year, project);
     tauri::async_runtime::spawn_blocking(move || {
+        let mut bilder: Vec<serde_json::Value> = Vec::new();
         let url = format!(
             "{}/prosjekt/{year}/{}/bilder",
             inject_url.trim_end_matches('/'),
@@ -998,13 +1000,11 @@ async fn hent_server_bilder(
             if v.get("ferdig").is_some() {
                 break;
             }
-            on_bilde
-                .send(v)
-                .map_err(|e| format!("kunne ikke sende bilde: {e}"))?;
+            bilder.push(v);
             antall += 1;
         }
         eprintln!("[hent_server_bilder] ferdig: {} bilder p {} ms", antall, start.elapsed().as_millis());
-        Ok(antall)
+        Ok(bilder)
     })
     .await
     .map_err(|e| format!("trådfeil: {e}"))?

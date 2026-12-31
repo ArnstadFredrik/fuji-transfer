@@ -1836,3 +1836,53 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(test)]
+mod diag {
+    /// Ekte nett-kall mot serveren — samme kode som hent_server_bilder.
+    #[test]
+    fn probe_server_bilder() {
+        let start = std::time::Instant::now();
+        let url = "http://10.30.0.4:4400/prosjekt/2026/testbilder/bilder";
+        let resp = ureq::get(url)
+            .timeout(std::time::Duration::from_secs(30))
+            .call()
+            .expect("ureq kall feilet");
+        assert_eq!(resp.status(), 200, "status");
+        let reader = resp.into_reader();
+        let mut antall = 0usize;
+        use std::io::BufRead as _;
+        for linje in std::io::BufReader::new(reader).lines() {
+            let linje = linje.expect("lesefeil");
+            if !linje.trim().is_empty() {
+                antall += 1;
+            }
+        }
+        println!("{} bilder p {} ms", antall, start.elapsed().as_millis());
+        assert!(antall > 30);
+    }
+
+    /// Samme katalog-kjede som list_projects (online-grenen).
+    #[test]
+    fn probe_list_projects_katalog() {
+        let start = std::time::Instant::now();
+        let dir = std::env::var("HOME").unwrap() + "/Pictures/Fuji";
+        let library_root = std::path::PathBuf::from(&dir);
+        let db = crate::fc::katalog::aapne(&crate::fc::katalog::katalog_sti()).expect("db");
+        let _ = crate::fc::katalog::migrer_state_json(&db, &library_root);
+        let _ = crate::fc::katalog::scan_bibliotek(&db, &library_root);
+        let mut stmt = db
+            .prepare("SELECT ar, navn, on_server, lokal_sti FROM prosjekt ORDER BY ar, navn")
+            .expect("prepare");
+        let rader: Vec<(i64, String, i64, Option<String>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .map(|r| r.filter_map(|x| x.ok()).collect())
+            .expect("query");
+        println!(
+            "{} prosjekter p {} ms: {:?}",
+            rader.len(),
+            start.elapsed().as_millis(),
+            rader
+        );
+    }
+}

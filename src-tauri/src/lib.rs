@@ -747,16 +747,21 @@ async fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectIn
 }
 
 #[tauri::command]
-fn get_server_tree(_dir: String) -> Result<Option<fc::ServerTree>, String> {
+async fn get_server_tree(_dir: String) -> Result<Option<fc::ServerTree>, String> {
     // Katalogen (db) er primr — den overlever biblioteksomdping.
-    let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
-    if let Some((_, json)) = fc::katalog::les_server_tre(&db) {
-        if let Ok(t) = serde_json::from_str::<fc::ServerTree>(&json) {
-            return Ok(Some(t));
+    // Async + spawn_blocking: db/fs-lesing skal ikke ligge p main-trden.
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
+        if let Some((_, json)) = fc::katalog::les_server_tre(&db) {
+            if let Ok(t) = serde_json::from_str::<fc::ServerTree>(&json) {
+                return Ok(Some(t));
+            }
         }
-    }
-    let state = fc::load_state(&expand_dir(&_dir));
-    Ok(state.server_tree)
+        let state = fc::load_state(&expand_dir(&_dir));
+        Ok(state.server_tree)
+    })
+    .await
+    .map_err(|e| format!("trdfeil: {e}"))?
 }
 
 /// Monterte volumer som kan være minnekort / kamera (/Volumes på macOS,
@@ -770,7 +775,8 @@ pub struct MountInfo {
 }
 
 #[tauri::command]
-fn list_mounts() -> Result<Vec<MountInfo>, String> {
+async fn list_mounts() -> Result<Vec<MountInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
     let mut out = Vec::new();
     let roots = ["/Volumes", "/media", "/mnt"];
     for root in roots {
@@ -816,12 +822,15 @@ fn list_mounts() -> Result<Vec<MountInfo>, String> {
         }
     }
     Ok(out)
+    })
+    .await
+    .map_err(|e| format!("trdfeil: {e}"))?
 }
 
 /// Skriv vurdering/tagg til sidecaren i det lokale prosjektet
 /// (samme XMP-format som bilde-inject).
 #[tauri::command]
-fn oppdater_lokal_meta(
+async fn oppdater_lokal_meta(
     dir: String,
     year: u32,
     project: String,
@@ -831,6 +840,8 @@ fn oppdater_lokal_meta(
     tags: Vec<String>,
     flag: bool,
 ) -> Result<(), String> {
+    // Sidecar-skrivning (XMP/RRDATA) p egen trd — ikke main
+    tauri::async_runtime::spawn_blocking(move || {
     let bilde = expand_dir(&dir)
         .join(year.to_string())
         .join(&project)
@@ -849,6 +860,9 @@ fn oppdater_lokal_meta(
     fc::skriv_rrdata(&canonical, &fc::BildeMeta { rating, flag, tags })
         .map(|_| ())
         .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("trdfeil: {e}"))?
 }
 
 #[tauri::command]
@@ -1247,7 +1261,9 @@ fn logg_linje(tekst: String) {
 
 /// Vis en fil/logg i Finder (for "pne logg"-knappen i toasts).
 #[tauri::command]
-fn apne_i_finder(sti: String) -> Result<(), String> {
+async fn apne_i_finder(sti: String) -> Result<(), String> {
+    // osascript kan ta sekunder — aldri p main-trden
+    tauri::async_runtime::spawn_blocking(move || {
     let script = format!(
         "tell application \"Finder\" to reveal POSIX file \"{}\"\nactivate application \"Finder\"",
         sti
@@ -1260,6 +1276,9 @@ fn apne_i_finder(sti: String) -> Result<(), String> {
         return Err(String::from_utf8_lossy(&ut.stderr).to_string());
     }
     Ok(())
+    })
+    .await
+    .map_err(|e| format!("trdfeil: {e}"))?
 }
 
 // uri_sikker ligger i fuji-core::sync (med enhetstester)''
@@ -1612,7 +1631,9 @@ pub fn sett_bakgrunnsjobb(_dir: &Path, _inject_url: &str) -> Result<(), String> 
 }
 
 #[tauri::command]
-fn sett_bakgrunnsjobb_cmd(enabled: bool, dir: String, inject_url: String) -> Result<(), String> {
+async fn sett_bakgrunnsjobb_cmd(enabled: bool, dir: String, inject_url: String) -> Result<(), String> {
+    // plist-skrivning + launchctl — egen trd
+    tauri::async_runtime::spawn_blocking(move || {
     if !enabled {
         fjern_bakgrunnsjobb();
         return Ok(());
@@ -1621,6 +1642,9 @@ fn sett_bakgrunnsjobb_cmd(enabled: bool, dir: String, inject_url: String) -> Res
         return Err("Både biblioteksrot og server-URL må være satt".into());
     }
     sett_bakgrunnsjobb(&expand_dir(&dir), inject_url.trim())
+    })
+    .await
+    .map_err(|e| format!("trdfeil: {e}"))?
 }
 
 #[tauri::command]

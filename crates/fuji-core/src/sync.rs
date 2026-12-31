@@ -642,6 +642,59 @@ pub fn push_all_pending(
 
 /* ---------------- prosjektliste ---------------- */
 
+#[cfg(test)]
+mod json_kontrakt_tests {
+    use super::*;
+
+    /// Frontend leser camelCase (rad.onServer, rad.uploadedAt) — serde m
+    /// ikke levere snake_case. Denne kontrakten brakk seg etter sletteflyten
+    /// (onServer undefined skippet server-grenen); testen vakter mot regresjon.
+    #[test]
+    fn project_info_json_er_camelcase() {
+        let p = ProjectInfo {
+            year: 2026,
+            name: "testbilder".into(),
+            files: 36,
+            bytes: 1208641024,
+            uploaded: 36,
+            uploaded_at: Some(1798740000),
+            on_server: true,
+        };
+        let j = serde_json::to_value(&p).expect("serialisering");
+        for nokkel in ["onServer", "uploadedAt"] {
+            assert!(j.get(nokkel).is_some(), "mangler {nokkel}: {j}");
+        }
+        for forbudt in ["on_server", "uploaded_at"] {
+            assert!(j.get(forbudt).is_none(), "snake-case lekket: {forbudt} i {j}");
+        }
+        assert_eq!(j["onServer"], serde_json::json!(true));
+        assert_eq!(j["uploadedAt"], serde_json::json!(1798740000));
+    }
+
+    /// LokalBilde sine felt er kontrakten mot ProsjektDetalj
+    /// (file/subfolder/raw/rating/flag/tags/size/uploaded/meta_mtime_ms).
+    #[test]
+    fn lokal_bilde_json_matcher_frontend_kontrakt() {
+        let b = crate::preview::LokalBilde {
+            file: "DSCF0001.RAF".into(),
+            subfolder: "raw".into(),
+            raw: true,
+            rating: 3,
+            flag: true,
+            tags: vec!["hjt".into()],
+            size: 33000000,
+            uploaded: true,
+            meta_mtime_ms: 1234567,
+        };
+        let j = serde_json::to_value(&b).expect("serialisering");
+        for nokkel in [
+            "file", "subfolder", "raw", "rating", "flag", "tags", "size", "uploaded", "meta_mtime_ms",
+        ] {
+            assert!(j.get(nokkel).is_some(), "mangler {nokkel}: {j}");
+        }
+    }
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectInfo {

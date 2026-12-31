@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { HovedMeny, JobbMeny, type JobbMenyRad, type MenyPunkt } from '@arnstadfredrik/bilde-ui';
+	import { HovedMeny, JobbMeny, type JobbMenyRad, type MenyPunkt } from '@arnstad/bilde-ui';
 	import { app, erOnline } from '#lib/appstate.svelte';
 	import { FolderOpenIcon, HardDriveIcon, ServerIcon, SettingsIcon, UploadIcon } from '@lucide/svelte';
 

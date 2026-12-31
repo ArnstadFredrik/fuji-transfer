@@ -9,7 +9,7 @@
 		UsbIcon
 	} from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
-	import { Dropzone } from '@arnstadfredrik/bilde-ui';
+	import { Dropzone } from '@arnstad/bilde-ui';
 	import { app, addLog, erIGang, erOnline, startJobb, avsluttJobb } from '../appstate.svelte';
 
 	type MountInfo = { path: string; name: string; kind: 'kamera' | 'sd' | 'usb' | 'disk' };

@@ -1,13 +1,13 @@
 <script lang="ts">
 	import favicon from '#lib/assets/favicon.svg';
 	import HovedMeny from '#lib/components/nav/hoved-meny.svelte';
-	import { Toast, ToastStabel } from '@arnstadfredrik/bilde-ui';
+	import { Toast, ToastStabel } from '@arnstad/bilde-ui';
 	import ImportDrawer from '#lib/components/import-drawer.svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { app, addLog, avsluttJobb, erIGang, erOnline, startJobb } from '#lib/appstate.svelte';
 	import '@ui-sdk/core/web.css';
-	import '@arnstadfredrik/bilde-ui/tema.css';
+	import '@arnstad/bilde-ui/tema.css';
 	import '../app.css';
 	import type { LayoutProps } from './$types';
 

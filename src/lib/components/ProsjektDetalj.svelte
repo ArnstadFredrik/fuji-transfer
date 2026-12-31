@@ -27,7 +27,7 @@
 		stoppOpplastPolling,
 		type Bilde
 	} from '../appstate.svelte';
-	import { BildeGrid, BildeKort, BildeRating, Breadcrumbs, Filterbar, Merke, StorVisningSkall, Tomt } from '@arnstadfredrik/bilde-ui';
+	import { BildeGrid, BildeKort, BildeRating, Breadcrumbs, Filterbar, Merke, StorVisningSkall, Tomt } from '@arnstad/bilde-ui';
 	import AvvisKnapp from './prosjekt/avvis-knapp.svelte';
 	import BeholdKnapp from './prosjekt/behold-knapp.svelte';
 

@@ -13,7 +13,7 @@
 		type FileProgress,
 		type ServerProject
 	} from '../appstate.svelte';
-	import { Drawer, FremdriftRad, StatusIkon } from '@arnstadfredrik/bilde-ui';
+	import { Drawer, FremdriftRad, StatusIkon } from '@arnstad/bilde-ui';
 	import {
 		Dialog,
 		DialogBackdrop,

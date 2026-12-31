@@ -11,7 +11,7 @@ X-T1 (2014) har Fujis gamle WiFi-protokoll. Appene fra Fuji er upopulære, og ma
 ## Grunnmur
 
 - [bilde-inject](https://github.com/ArnstadFredrik/bilde-inject) — den selvhostede server-webappen denne appen synkroniserer mot (opplasting, vurderingsmeta, previews). API-kontrakten: [docs/api.md](https://github.com/ArnstadFredrik/bilde-inject/blob/main/docs/api.md).
-- [@arnstadfredrik/bilde-ui](https://github.com/ArnstadFredrik/bilde-inject/tree/main/ui#readme) — den felles ui-pakken som begge appene bygger på (samme galleri, kort, menyer).
+- [@arnstad/bilde-ui](https://github.com/ArnstadFredrik/bilde-inject/tree/main/ui#readme) — den felles ui-pakken som begge appene bygger på (samme galleri, kort, menyer).
 - [libfuji](https://github.com/petabyt/libfuji) (C, MIT) — reverse-engineert Fujifilm-protokoll (WiFi/USB/BLE). Støtter X-T1 eksplisitt. Submodule (trekker libpict med).
 - [vcam](https://github.com/petabyt/vcam) (LGPL, kun dev/CI) — kamera-emulator slik at vi kan teste hele protokollflyten uten hardware.
 
@@ -37,7 +37,7 @@ npm run tauri dev
 ```
 
 Krever Rust (rustup) og Xcode Command Line Tools. Frontend-komponentene
-ligger i den private pakken [`@arnstadfredrik/bilde-ui`](https://github.com/ArnstadFredrik/bilde-inject)
+ligger i den private pakken [`@arnstad/bilde-ui`](https://github.com/ArnstadFredrik/bilde-inject)
 (GitHub Packages) — `NPM_TOKEN` kreves for `npm install`.
 
 ## Release

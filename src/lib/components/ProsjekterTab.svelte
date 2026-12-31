@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ChevronDownIcon, SearchIcon, XIcon } from '@lucide/svelte';
 	import { Input } from '@ui-sdk/svelte/input';
-	import { ArSGruppe, Tomt } from '@arnstadfredrik/bilde-ui';
+	import { ArSGruppe, Tomt } from '@arnstad/bilde-ui';
 	import { invoke, Channel } from '@tauri-apps/api/core';
 	import { app, fmtSize, matcher, erOnline, forberedServerMeta, type ProjectInfo } from '../appstate.svelte';
 

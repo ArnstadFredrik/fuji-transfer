@@ -7,7 +7,7 @@
 	import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
 	import { Input } from '@ui-sdk/svelte/input';
 	import { Label } from '@ui-sdk/svelte/label';
-	import { InnstillingerSkall, Kort, Tomt, type Innstillingsside } from '@arnstadfredrik/bilde-ui';
+	import { InnstillingerSkall, Kort, Tomt, type Innstillingsside } from '@arnstad/bilde-ui';
 	import {
 		app,
 		addLog,

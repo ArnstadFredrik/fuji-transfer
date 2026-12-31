@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
 
-# npm ci henter den private @arnstadfredrik/bilde-ui-pakken fra
+# npm ci henter den private @arnstad/bilde-ui-pakken fra
 # GitHub Packages — workflow-ens egen GITHUB_TOKEN med packages: read
 # autentiserer (ingen PAT-secret nødvendig for samme eier).
 permissions:
@@ -33,29 +33,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          # Skriver .npmrc med @arnstadfredrik→npm.pkg.github.com og
-          # NODE_AUTH_TOKEN — npm leser IKKE env-en alene (ENEEDAUTH/404
-          # mot registry.npmjs.com uten dette).
-          registry-url: https://npm.pkg.github.com
-          scope: '@arnstadfredrik'
 
       - name: Bygg frontend
         run: |
           # npm install (ikke ci): lock-filer med file:-tarball eller feil
           # resolved/integrity (npm repacker tarballen) repareres mot
-          # packumentet her, med NPM_TOKEN-lesing fra GitHub Packages
+          # packumentet her.
+          # @arnstad/bilde-ui ligger på npmjs (public) — ingen token.
           npm install
           npm run build
-        env:
-          # NPM_TOKEN (PAT med read:packages) vinner hvis den er satt;
-          # ellers workflow-ens GITHUB_TOKEN — da må fuji-transfer-repoet
-          # være lagt til under pakken sin «Actions access» i GitHub
-          # (bilde-inject-pakken er privat og bruker-eid).
-          # To env-varer: setup-node-ens .npmrc bruker NODE_AUTH_TOKEN,
-          # repoets commituede .npmrc bruker ${NPM_TOKEN} — begge må være
-          # satt, ellers tomt token (401 "cannot be authenticated").
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Bygg fujicli (protokollklient)
         run: cargo build --locked -p fujicli

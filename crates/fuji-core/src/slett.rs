@@ -158,6 +158,19 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn uopplastet_fil_uten_server_hash_avbryter() {
+        // Lokal fil finnes på serveren, men server-hash mangler
+        // (uopplastet) — sletting skal ALDRI kunne gjennomføres.
+        let lokale = vec![lf("raw", "DSCF0001.RAF", "aa11")];
+        let server = vec![("raw".to_string(), "DSCF0001.RAF".to_string(), None)];
+        assert!(matches!(
+            vurder_sletting(&lokale, &server),
+            SlettKonklusjon::Avbrutt(_, 1)
+        ));
+    }
+
+    #[test]
     fn uleselig_lokal_fil_avbryter() {
         let lokale = vec![LokalFil {
             subfolder: "raw".into(),

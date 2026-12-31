@@ -158,18 +158,11 @@
 								<span class="pname">
 									{rad.name}
 									{#if rad.lokal && !rad.onServer}
-										<span class="chip" data-slot="chip">(lokal)</span>
+										<span class="chip" data-slot="chip">Lokal</span>
 									{/if}
 								</span>
 								{#if rad.lokal}
 									<span class="pcount">{rad.lokal?.files ?? 0} filer · {fmtSize(rad.lokal?.bytes ?? 0)}</span>
-									{#if (rad.lokal?.files ?? 0) > 0 && rad.lokal != null && (rad.lokal?.uploaded ?? 0) >= rad.lokal.files}
-										<span class="status-merke ok">opplastet</span>
-									{:else if rad.lokal && rad.lokal.uploaded > 0}
-										<span class="status-merke">{rad.lokal?.uploaded ?? 0}/{rad.lokal?.files ?? 0} opplastet</span>
-									{:else}
-										<span class="status-merke">ikke lastet opp</span>
-									{/if}
 								{:else}
 									<span class="pcount">server-prosjekt</span>
 								{/if}

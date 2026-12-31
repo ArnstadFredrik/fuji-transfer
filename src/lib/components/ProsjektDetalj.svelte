@@ -619,7 +619,7 @@
 					<span class="chip" data-slot="chip">{bilder.length}</span>
 				</Button>
 				<Button
-					class="liten fare ikon-knapp"
+					class="liten destruktiv"
 					onclick={() => (slettApen = true)}
 					disabled={!kanSlette || sletter}
 					title={kanSlette
@@ -852,7 +852,15 @@
 		font-weight: 600;
 	}
 	
-	.topp :global(button.fare:disabled) {
+	.topp :global(button.destruktiv) {
+		background: var(--ui-destructive, #dc2626);
+		border-color: var(--ui-destructive, #dc2626);
+		color: #fff;
+	}
+	.topp :global(button.destruktiv:hover:not(:disabled)) {
+		background: var(--ui-destructive-hover, #b91c1c);
+	}
+	.topp :global(button.destruktiv:disabled) {
 		opacity: 0.35;
 		cursor: not-allowed;
 	}

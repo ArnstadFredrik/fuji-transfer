@@ -1065,6 +1065,18 @@ pub fn run_camera_sync(
         let _ = refresh_server_tree(&cfg.library_root, url, &*on_event);
     }
 
+    // PENT frakobling: CloseSession til kameraet (i stedet for  bare
+    // lukke forbindelsen), med melding om utfallet.
+    on_event(SyncEvent::Message("Importen er fullfrt — kobler fra kameraet …".into()));
+    let pent = cam.frakobl();
+    on_event(SyncEvent::Message(
+        if pent {
+            "Kameraet er frakoblet (CloseSession bekreftet).".into()
+        } else {
+            "Kameraet er frakoblet. (X-T1 kan vise «Connection lost» — kameraet bekreftet ikke avslutningen.)".into()
+        },
+    ));
+
     on_event(SyncEvent::Done {
         placed,
         skipped,

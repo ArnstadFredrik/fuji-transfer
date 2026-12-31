@@ -192,6 +192,15 @@
 	{:else if aktiv === 'bibliotek'}
 		<Kort tittel="Bibliotek">
 			<Field>
+				<FieldLabel>Samtidige opplastinger til serveren (1–5)</FieldLabel>
+				<select class="samtidighet-velger" bind:value={app.opplastingsSamtidighet} disabled={erIGang()} aria-label="Samtidige opplastinger">
+					{#each [1, 2, 3, 4, 5] as n}
+						<option value={n}>{n}</option>
+					{/each}
+				</select>
+				<p class="hint">Standard 3. Antall filer som lastes opp samtidig mens importen gr.</p>
+			</Field>
+			<Field>
 				<FieldLabel>Biblioteksrot (år/prosjekt-mapper)</FieldLabel>
 				<Input bind:value={app.dir} placeholder="~/Pictures/Fuji" disabled={erIGang()} />
 			</Field>
@@ -357,6 +366,15 @@
 	.hint {
 		color: var(--ui-muted-foreground);
 		font-size: 0.85rem;
+	}
+	.samtidighet-velger {
+		background: var(--ui-background);
+		color: var(--ui-foreground);
+		border: 1px solid var(--ui-border);
+		border-radius: 8px;
+		padding: 0.4rem 0.6rem;
+		font-size: 0.9rem;
+		width: 6rem;
 	}
 
 	.feil-tekst {

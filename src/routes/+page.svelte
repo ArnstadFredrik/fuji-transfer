@@ -226,6 +226,7 @@
 			prosjekt?: string;
 			clientName?: string;
 			yearText?: string;
+			samtidighet?: number;
 		}>('les_innstillinger').then((i) => {
 			// Engangs-migrering fra localStorage: filen opprettet før skiftet
 			// er tom — hent de gamle verdiene (hvis de finnes) og skriv dem inn.
@@ -242,6 +243,7 @@
 			app.project = i.prosjekt ?? `X-T1 ${new Date().toISOString().slice(0, 10)}`;
 			app.clientName = i.clientName ?? app.clientName;
 			app.yearText = i.yearText ?? '';
+			app.opplastingsSamtidighet = Math.min(5, Math.max(1, i.samtidighet ?? 3));
 			if (!app.dir) {
 				invoke<string>('default_dir').then((d) => {
 					if (!app.dir) app.dir = d;
@@ -262,7 +264,8 @@
 			injectUrl: app.injectUrl,
 			prosjekt: app.project,
 			clientName: app.clientName,
-			yearText: app.yearText
+			yearText: app.yearText,
+			samtidighet: app.opplastingsSamtidighet
 		};
 		const t = setTimeout(() => {
 			void invoke('skriv_innstillinger', { data: verdier });

@@ -579,6 +579,21 @@ impl Camera {
     }
 }
 
+impl Camera {
+    /// PENT frakobling: send PTP CloseSession (kameraet fyr beskjed om at
+    /// overfringen er fullfrt) og lukk forbindelsen. Returnerer true hvis
+    /// kameraet bekreftet. Konsumerer kameraet — Drop kalles ikke dobbelt.
+    pub fn frakobl(mut self) -> bool {
+        let ok = unsafe { sys::ptp_close_session(self.r) == 0 };
+        unsafe {
+            sys::ptpip_device_close(self.r);
+            sys::fuji_ptp_close(self.r);
+        }
+        std::mem::forget(self);
+        ok
+    }
+}
+
 impl Drop for Camera {
     fn drop(&mut self) {
         unsafe {

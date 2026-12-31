@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
-	import { FolderInputIcon, LoaderCircleIcon, XIcon } from '@lucide/svelte';
+	import { FolderInputIcon, LoaderCircleIcon, SettingsIcon, XIcon } from '@lucide/svelte';
 	import { Button } from '@ui-sdk/svelte/button';
 	import { Input } from '@ui-sdk/svelte/input';
 	import {
@@ -52,6 +52,8 @@
 	// Minimer-tilstand: holder seg mellom filer i samme økt, nullstilles
 	// når en ny jobb starter
 	let minimer = $state(false);
+	/** Popover for opplastingsinnstillinger (null = lukket). */
+	let visInnstillinger: number | null = $state(null);
 
 	/** Desktop-status → pakkens FilFremdrift (StatusIkon velger ikon). */
 	function statusTilFremdrift(f: FileProgress) {
@@ -388,6 +390,27 @@
 			{/if}
 		{/snippet}
 		{#snippet verktoy()}
+			{#if visInnstillinger !== null}
+				<div class="samtidighet-popover" role="dialog" aria-label="Opplastingsinnstillinger">
+					<label>
+						Opplastinger samtidig
+						<select bind:value={app.opplastingsSamtidighet} aria-label="Samtidige opplastinger">
+							{#each [1, 2, 3, 4, 5] as n}
+								<option value={n}>{n}</option>
+							{/each}
+						</select>
+					</label>
+					<p class="hint">Standard 3. Lagres i innstillingene.</p>
+				</div>
+			{/if}
+			<button
+				class="lukk"
+				aria-label="Opplastingsinnstillinger"
+				aria-expanded={visInnstillinger !== null}
+				onclick={() => (visInnstillinger = visInnstillinger === null ? 1 : null)}
+			>
+				<SettingsIcon size={14} aria-hidden="true" />
+			</button>
 			{#if !app.staging && app.phase !== 'downloading' && app.phase !== 'pushing'}
 				<button class="lukk" aria-label="Lukk" onclick={lukk}>
 					<XIcon size={14} aria-hidden="true" />
@@ -758,6 +781,33 @@
 		color: var(--ui-muted-foreground);
 	}
 
+	.samtidighet-popover {
+		position: fixed;
+		top: 52px;
+		right: 14px;
+		z-index: 10;
+		background: var(--ui-card, #1a1a1a);
+		border: 1px solid var(--ui-border, #333);
+		border-radius: 10px;
+		padding: 10px 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		font-size: 12px;
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+	}
+	.samtidighet-popover label {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.samtidighet-popover select {
+		background: var(--ui-background, #111);
+		color: var(--ui-foreground, #eee);
+		border: 1px solid var(--ui-border, #333);
+		border-radius: 6px;
+		padding: 3px 6px;
+	}
 	.modal-fot {
 		display: flex;
 		align-items: center;

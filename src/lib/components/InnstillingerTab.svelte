@@ -150,7 +150,12 @@
 	}
 </script>
 
-<InnstillingerSkall {sider} aktivNokkel={aktiv} onVelg={(nokkel) => (aktiv = nokkel)}>
+<InnstillingerSkall
+	{sider}
+	aktivNokkel={aktiv}
+	onVelg={(nokkel) => (aktiv = nokkel)}
+	versjon={versjon ? `v${versjon}${bygg ? ` · bygg ${bygg}` : ''}` : ''}
+>
 	{#if aktiv === 'server'}
 		<Kort tittel="bilde-inject server">
 			<Field>
@@ -279,9 +284,6 @@
 				<p class="hint">Ingen opplastingsjobber ennå.</p>
 			{/if}
 		</Kort>
-		{#if bygg}
-			<p class="versjonsrad">Versjon {versjon || '0.0.1'} · bygg {bygg}</p>
-		{/if}
 		<Kort tittel="Serverens bakgrunnsjobber">
 			<div class="row">
 				<Button
@@ -533,10 +535,5 @@
 	:global(button.liten) {
 		font-size: 0.85rem;
 		padding: 0.3rem 0.8rem;
-	}
-	.versjonsrad {
-		font-size: 0.8rem;
-		color: var(--ui-muted-foreground);
-		font-variant-numeric: tabular-nums;
 	}
 </style>

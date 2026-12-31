@@ -664,7 +664,7 @@ async fn refresh_tree(app: AppHandle, _dir: String, inject_url: String) -> Resul
 }
 
 #[tauri::command]
-fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, String> {
+async fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, String> {
     let start = std::time::Instant::now();
     eprintln!("[list_projects] start {dir}");
     let library_root = expand_dir(&dir);
@@ -673,6 +673,8 @@ fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, S
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .is_empty();
+    // Tungt arbeid (scan av hele biblioteket) skal IKKE p main-trden
+    tauri::async_runtime::spawn_blocking(move || {
     let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
 
     if !online {
@@ -739,6 +741,9 @@ fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectInfo>, S
     }
     eprintln!("[list_projects] ferdig p {} ms", start.elapsed().as_millis());
     Ok(ut)
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
 }
 
 #[tauri::command]

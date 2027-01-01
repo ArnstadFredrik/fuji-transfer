@@ -1491,6 +1491,7 @@ struct OpplastStatus {
 #[tauri::command]
 async fn hent_opplasting_status(dir: String) -> Result<Vec<OpplastStatus>, String> {
     husk_biblioteksrot(&dir);
+    let rot = expand_dir(&dir);
     tauri::async_runtime::spawn_blocking(move || {
             // KATALOG-DB ER KILDEN for opplastingsstatus (fil-rader med
         // opplastet-flagg) — state.json i biblioteket er legacy og ryddes

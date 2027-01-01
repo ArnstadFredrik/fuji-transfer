@@ -141,32 +141,15 @@
 				return;
 			}
 
-			// OVERGANG — server-bildene inn og lokale ut FR filene forsvinner:
-			// grid-et viser 'behandler'-tilstanden med previews fra serveren.
+			// OVERGANG ('behandler'): grid-et bytter til server-visning FR
+			// filene forsvinner. Sekvensielt: hentBilder fullfrer fr vi rrer
+			// filene — ingen parallelle invokes (Channel/WebKit-deadlocken).
 			slettOvergang = true;
 			bilderKilde = 'server';
-			const liste = await invoke<Bilde[]>('hent_server_bilder', {
-				injectUrl: app.injectUrl,
-				year: app.detalj.year,
-				project: app.detalj.name
-			});
-			bilder = liste.map((b) => ({
-				file: b.file,
-				subfolder: b.subfolder,
-				raw: b.raw,
-				rating: b.rating,
-				flag: b.flag,
-				tags: b.tags,
-				rotasjon: b.rotasjon ?? 0,
-				src: serverPreviewUrl(b),
-				duplikatAv: b.duplikatAv ?? null,
-				kilde: 'server' as const,
-				opplastet: true,
-				meta_endret_ms: b.meta_endret_ms ?? 0
-			}));
-			addLog('Behandler: flytter lokal kopi til papirkurven …');
+			await hentBilder();
 
 			// FASE 2 — papirkurv + db (hash-sjekken er nettopp gjennomfrt)
+			addLog('Behandler: flytter lokal kopi til papirkurven …');
 			const r = await invoke<{ slettet: boolean; antall?: number }>(
 				'slett_fullfor',
 				{ dir: app.dir, year: app.detalj.year, project: app.detalj.name }
@@ -183,7 +166,7 @@
 			await hentBilder();
 		} catch (e) {
 			// Feil under sletting: filene kan fortsatt ligge lokalt —
-			// back til lokal visning slik at brukeren ser tilstanden.
+			// tilbake til lokal visning slik at brukeren ser tilstanden.
 			slettOvergang = false;
 			slettApen = false;
 			addLog(`Sletting feilet: ${e}`);
@@ -388,20 +371,21 @@
 		}
 	}
 
+	let hentBilderIgang = false;
 	async function hentBilder() {
 		if (!app.detalj) return;
+		if (hentBilderIgang) {
+			loggPersist('hentBilder: skip (allerede igang)');
+			return;
+		}
+		hentBilderIgang = true;
 		laster = true;
 		feiltekst = '';
 		bilder = [];
 		viewerApen = false;
 			loggPersist(`hentBilder: harLokalKopi=${harLokalKopi} overgang=${slettOvergang} onServer=${app.detalj?.onServer} online=${erOnline()} url=${app.injectUrl} projekter=${app.projects.length}`);
-			if (slettOvergang) {
-				// Under sletting: server-bilder er allerede hentet — ikke ror
-				laster = false;
-				return;
-			}
 			try {
-				if (harLokalKopi) {
+				if (harLokalKopi && !slettOvergang) {
 				// LOKAL FØRST: bildene ligger på disken — lokale previews er
 				// umiddelbare og hentes fra disk, ikke over nett.
 				bilderKilde = 'lokal';
@@ -474,6 +458,7 @@
 			loggPersist(`hentBilder catch: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
 		} finally {
 			laster = false;
+			hentBilderIgang = false;
 		}
 	}
 

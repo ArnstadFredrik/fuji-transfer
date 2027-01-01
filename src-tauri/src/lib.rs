@@ -685,7 +685,6 @@ async fn list_projects(_app: AppHandle, dir: String) -> Result<Vec<fc::ProjectIn
     // Online: katalogen er kilden. Fyll den fra biblioteket (scan bevarer
     // opplastet/meta) og les treet fra db — prosjekter uten lokal mappe
     // (bare server) vises likevel.
-    let _ = fc::katalog::migrer_state_json(&db, &library_root);
     let _ = fc::katalog::scan_bibliotek(&db, &library_root);
     let mut stmt = db
         .prepare(
@@ -1578,7 +1577,6 @@ async fn katalog_status() -> Result<serde_json::Value, String> {
         // Migrer gammel state.json ved behov (idempotent)
         let i = les_innstillingsfil();
         if let Some(d) = i.get("dir").and_then(|v| v.as_str()) {
-            let _ = fc::katalog::migrer_state_json(&db, &expand_dir(d));
         }
         Ok::<_, String>(fc::katalog::katalog_status(&db))
     })
@@ -1994,7 +1992,6 @@ mod diag {
         let dir = std::env::var("HOME").unwrap() + "/Pictures/Fuji";
         let library_root = std::path::PathBuf::from(&dir);
         let db = crate::fc::katalog::aapne(&crate::fc::katalog::katalog_sti()).expect("db");
-        let _ = crate::fc::katalog::migrer_state_json(&db, &library_root);
         let _ = crate::fc::katalog::scan_bibliotek(&db, &library_root);
         let mut stmt = db
             .prepare("SELECT ar, navn, on_server, lokal_sti FROM prosjekt ORDER BY ar, navn")

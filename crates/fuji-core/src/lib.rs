@@ -22,13 +22,13 @@ pub mod sync;
 pub use ar::{year_from_file, year_from_mtime, year_from_ptp_date, year_from_unix};
 pub use hash::sha256_fil;
 pub use preview::{
-    generer_previews_prosjekt, les_sidecar_meta, list_prosjekt_bilder, mark_uploaded_file,
+    generer_previews_prosjekt, les_sidecar_meta, list_prosjekt_bilder,
     preview_bytes, LokalBilde, PreviewFremdrift,
 };
 pub use rrdata::{les_rrdata, rrdata_path, skriv_rrdata};
 pub use sidecar::{oppdater_sidecar, sidecar_path, unescape_xml, BildeMeta};
 pub use sync::{
-    classify, flytt_staging_til_prosjekt, list_local_projects, load_state, push_all_pending,
+    classify, flytt_staging_til_prosjekt, list_local_projects, push_all_pending,
     push_pending_project, push_single_file, refresh_server_tree, run_camera_sync, run_files_import,
     run_folder_import, today_date, AppState, ProjectInfo, ServerTree, ServerTreeEntry, SyncConfig,
     SyncEvent, UploadedFile,

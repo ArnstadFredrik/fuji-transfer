@@ -219,12 +219,15 @@ pub fn refresh_server_tree(
         }
     }
     let count = projects.len();
-    let mut state = load_state(library_root);
-    state.server_tree = Some(ServerTree {
-        fetched_at: now_secs(),
-        projects,
-    });
-    save_state(library_root, &state)?;
+    // Server-treet caches i KATALOGEN (db) — state.json er utfaset
+    if let Ok(db) = crate::katalog::aapne(&crate::katalog::katalog_sti()) {
+        let json = serde_json::to_string(&ServerTree {
+            fetched_at: now_secs(),
+            projects,
+        })
+        .unwrap_or_else(|_| "{}".into());
+        let _ = crate::katalog::lagre_server_tre(&db, now_secs() as i64, &json);
+    }
     on_event(SyncEvent::TreeUpdated { count });
     Ok(count)
 }
@@ -520,42 +523,26 @@ pub fn push_pending_project(
         return Ok((0, 0));
     }
 
-    let mut state = load_state(library_root);
-    let project_state = state.projects.entry(sanitize_project(project)).or_default();
-    if project_state.year.is_none() {
-        project_state.year = Some(year);
-    }
-
-    // Samle filer (raw/ + bilde/)
+    // Uopplastede filer leses fra KATALOG-DB (opplastet=0) — state.json er utfaset
+    let db = crate::katalog::aapne(&crate::katalog::katalog_sti()).map_err(|e| Error::Json(e))?;
     let mut pending: Vec<(PathBuf, String, u64)> = Vec::new();
-    for sub in ["raw", "bilde"] {
-        let sub_dir = project_dir.join(sub);
-        let rd = match std::fs::read_dir(&sub_dir) {
-            Ok(rd) => rd,
-            Err(_) => continue,
-        };
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if !p.is_file() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().to_string();
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            // Sidecarer (.xmp/.rrdata) skal ALDRI pushes som bilder —
-            // serverens meta kommer med bildeopplastingen (meta-feltet).
-            let er_sidecar = name.to_lowercase().ends_with(".xmp")
-                || name.to_lowercase().ends_with(".rrdata")
-                || name.starts_with('.');
-            if er_sidecar {
-                continue;
-            }
-            let already = project_state
-                .uploaded
-                .get(&name)
-                .map(|u| u.size == size)
-                .unwrap_or(false);
-            if !already {
-                pending.push((p, name, size));
+    {
+        let mut stmt = db
+            .prepare(
+                "SELECT subfolder, fil, size FROM fil
+                 WHERE ar = ?1 AND navn = ?2 AND opplastet = 0",
+            )
+            .map_err(|e| Error::Json(e.to_string()))?;
+        let rader: Vec<(String, String, i64)> = stmt
+            .query_map(rusqlite::params![year as i64, sanitize_project(project)], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            })
+            .map(|r| r.filter_map(|x| x.ok()).collect())
+            .map_err(|e| Error::Json(e.to_string()))?;
+        for (sub, fil, size) in rader {
+            let sti = project_dir.join(&sub).join(&fil);
+            if sti.is_file() {
+                pending.push((sti, fil, size as u64));
             }
         }
     }
@@ -567,18 +554,25 @@ pub fn push_pending_project(
         match res {
             Ok(_) => {
                 pushed += 1;
-                let uploaded_entry = UploadedFile {
-                    size,
-                    uploaded_at: now_secs(),
-                };
-                // FERSK state per fil: andre pushere (auto-push, drawer-jobb)
-                // kan ha markert filer i mellomtiden — gammelt snapshot ville
-                // overskrevet deres markeringer (last-write-wins-tap).
-                let mut fersk = load_state(library_root);
-                let ps = fersk.projects.entry(sanitize_project(project)).or_default();
-                ps.uploaded.insert(name.clone(), uploaded_entry);
-                ps.year = Some(year);
-                save_state(library_root, &fersk)?;
+                // Markering i KATALOG-DB (opplastet=1) — per fil, ingen
+                // last-write-wins-tap mellom samtidige pushere (SQLite-serie).
+                if let Ok(kat) = crate::katalog::aapne(&crate::katalog::katalog_sti()) {
+                    let sub = path
+                        .parent()
+                        .and_then(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "raw".into());
+                    let _ = crate::katalog::oppdater_fil(
+                        &kat,
+                        year as i64,
+                        &sanitize_project(project),
+                        &sub,
+                        &name,
+                        None,
+                        true,
+                        Some(now_secs() as i64),
+                    );
+                }
                 on_event(SyncEvent::Uploaded {
                     file: name,
                     project: project.to_string(),
@@ -712,15 +706,39 @@ pub struct ProjectInfo {
 /// List lokale prosjekter (år/prosjekt-mapper) med opplastingsstatus
 /// og om de finnes i det cachete server-treet.
 pub fn list_local_projects(library_root: &Path) -> Vec<ProjectInfo> {
-    let state = load_state(library_root);
-    let server: Vec<(u32, String)> = state
-        .server_tree
+    // Opplastingsstatus + server-tre fra KATALOG-DB (state.json er utfaset)
+    let db = crate::katalog::aapne(&crate::katalog::katalog_sti()).ok();
+    let mut server: Vec<(u32, String)> = Vec::new();
+    if let Some(db) = &db {
+        if let Some((_, json)) = crate::katalog::les_server_tre(db) {
+            if let Ok(tree) = serde_json::from_str::<ServerTree>(&json) {
+                server = tree
+                    .projects
+                    .iter()
+                    .map(|p| (p.year, p.name.clone()))
+                    .collect();
+            }
+        }
+    }
+    let status: std::collections::HashMap<String, (usize, usize)> = db
         .as_ref()
-        .map(|t| {
-            t.projects
-                .iter()
-                .map(|p| (p.year, p.name.clone()))
-                .collect()
+        .and_then(|db| {
+            let mut stmt = db
+                .prepare(
+                    "SELECT navn, COUNT(*), SUM(CASE WHEN opplastet = 1 THEN 1 ELSE 0 END)
+                     FROM fil GROUP BY navn",
+                )
+                .ok()?;
+            let rader: Vec<(String, i64, i64)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .ok()?
+                .filter_map(|x| x.ok())
+                .collect();
+            Some(
+                rader.into_iter()
+                    .map(|(n, tot, upp)| (n, (tot as usize, upp as usize)))
+                    .collect(),
+            )
         })
         .unwrap_or_default();
 
@@ -770,10 +788,26 @@ pub fn list_local_projects(library_root: &Path) -> Vec<ProjectInfo> {
                     }
                 }
             }
-            let project_state = state.projects.get(&name);
-            let uploaded = project_state.map(|ps| ps.uploaded.len()).unwrap_or(0);
-            let uploaded_at =
-                project_state.and_then(|ps| ps.uploaded.values().map(|u| u.uploaded_at).max());
+            let (uploaded, uploaded_at) = db
+                .as_ref()
+                .and_then(|db| {
+                    let mut stmt = db
+                        .prepare(
+                            "SELECT SUM(CASE WHEN opplastet = 1 THEN 1 ELSE 0 END),
+                                    MAX(CASE WHEN opplastet = 1 THEN sist_sett_ms END)
+                             FROM fil WHERE ar = ?1 AND navn = ?2",
+                        )
+                        .ok()?;
+                    stmt.query_row(rusqlite::params![year as i64, name], |r| {
+                        Ok((r.get::<_, i64>(0).unwrap_or(0), r.get::<_, Option<i64>>(1).unwrap_or(None)))
+                    })
+                    .ok()
+                })
+                .map(|(upp, sist)| (upp as usize, sist.map(|s| (s / 1000) as u64)))
+                .unwrap_or_else(|| {
+                    let (u, _) = status.get(&name).copied().unwrap_or((0, 0));
+                    (u, None)
+                });
             let on_server = server.iter().any(|(y, n)| *y == year && n == &name);
             out.push(ProjectInfo {
                 year,
@@ -860,7 +894,6 @@ loop {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                let _ = crate::preview::mark_uploaded_file(lib, year, project, &filnavn, 0);
                 if let Ok(kat) = crate::katalog::aapne(&crate::katalog::katalog_sti()) {
                     let hash = crate::sha256_fil(Path::new(&sti)).ok();
                     let _ = crate::katalog::oppdater_fil(
@@ -1047,10 +1080,16 @@ pub fn run_camera_sync(
                     let _ = std::fs::remove_file(&tmp);
                     placed += 1;
                     if let Some(p) = &project {
-                        let mut state = load_state(&cfg.library_root);
-                        let ps = state.projects.entry(p.clone()).or_default();
-                        ps.year = Some(year);
-                        save_state(&cfg.library_root, &state)?;
+                        // Katalog-db: prosjektets år registreres her
+                        if let Ok(kat) = crate::katalog::aapne(&crate::katalog::katalog_sti()) {
+                            let _ = crate::katalog::set_prosjekt(
+                                &kat,
+                                year as i64,
+                                &crate::sync::sanitize_project(p),
+                                false,
+                                Some(&target_base.to_string_lossy()),
+                            );
+                        }
                     }
                     on_event(SyncEvent::LocalFilePlaced {
                         file: final_path
@@ -1204,10 +1243,21 @@ pub fn flytt_staging_til_prosjekt(
         let _ = std::fs::remove_dir(&p);
     }
 
-    let mut state = load_state(library_root);
-    let ps = state.projects.entry(project.clone()).or_default();
-    ps.year = Some(year);
-    save_state(library_root, &state)?;
+    // Katalog-db: prosjektet registreres med lokal sti (staging flyttet)
+    let lokal_sti = library_root
+        .join(year.to_string())
+        .join(&project)
+        .to_string_lossy()
+        .to_string();
+    if let Ok(kat) = crate::katalog::aapne(&crate::katalog::katalog_sti()) {
+        let _ = crate::katalog::set_prosjekt(
+            &kat,
+            year as i64,
+            &project,
+            false,
+            Some(&lokal_sti),
+        );
+    }
 
     let mut uploaded = 0usize;
     let mut failed = 0usize;
@@ -1399,10 +1449,16 @@ fn ingest_paths(
             let final_path = copy_unique(src, &target_base.join(sub), &name)?;
             placed += 1;
             if let Some(p) = &project {
-                let mut state = load_state(&cfg.library_root);
-                let ps = state.projects.entry(p.clone()).or_default();
-                ps.year = Some(year);
-                save_state(&cfg.library_root, &state)?;
+                // Katalog-db: prosjektets år registreres
+                if let Ok(kat) = crate::katalog::aapne(&crate::katalog::katalog_sti()) {
+                    let _ = crate::katalog::set_prosjekt(
+                        &kat,
+                        year as i64,
+                        &crate::sync::sanitize_project(p),
+                        false,
+                        Some(&target_base.to_string_lossy()),
+                    );
+                }
             }
             on_event(SyncEvent::LocalFilePlaced {
                 file: final_path

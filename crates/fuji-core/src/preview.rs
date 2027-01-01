@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::sync::{classify, load_state};
+use crate::sync::classify;
 use crate::{BildeMeta, Error};
 
 /// Preview-konvensjoner — IDENTISKE med bilde-inject serveren
@@ -320,11 +320,28 @@ pub fn list_prosjekt_bilder(
     if !project_dir.is_dir() {
         return Ok(Vec::new());
     }
-    let state = load_state(library_root);
-    let uploaded_map = state
-        .projects
-        .get(&crate::sync::sanitize_project(project))
-        .map(|ps| ps.uploaded.clone());
+    // Uploaded-status fra KATALOG-DB (state.json er utfaset)
+    let uploaded_set: std::collections::HashSet<String> = crate::katalog::aapne(
+        &crate::katalog::katalog_sti(),
+    )
+    .ok()
+    .map(|db| {
+        db.prepare(
+            "SELECT subfolder || '/' || fil FROM fil
+             WHERE ar = ?1 AND navn = ?2 AND opplastet = 1",
+        )
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map(
+                rusqlite::params![year as i64, crate::sync::sanitize_project(project)],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .map(|rader| rader.filter_map(|x| x.ok()).collect::<std::collections::HashSet<_>>())
+        })
+        .unwrap_or_default()
+    })
+    .unwrap_or_default();
 
     let mut out = Vec::new();
     for sub in ["raw", "bilde"] {
@@ -358,11 +375,7 @@ pub fn list_prosjekt_bilder(
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0);
-            let uploaded = uploaded_map
-                .as_ref()
-                .and_then(|m| m.get(&name))
-                .map(|u| u.size == size)
-                .unwrap_or(false);
+            let uploaded = uploaded_set.contains(&format!("{}/{name}", sub));
             out.push(LokalBilde {
                 file: name,
                 subfolder: sub.to_string(),
@@ -378,33 +391,6 @@ pub fn list_prosjekt_bilder(
     }
     out.sort_by(|a, b| b.file.cmp(&a.file));
     Ok(out)
-}
-
-/// Marker én fil som lastet opp i state (etter push_single_file).
-pub fn mark_uploaded_file(
-    library_root: &Path,
-    year: u32,
-    project: &str,
-    file: &str,
-    size: u64,
-) -> Result<(), Error> {
-    let mut state = load_state(library_root);
-    let ps = state
-        .projects
-        .entry(crate::sync::sanitize_project(project))
-        .or_default();
-    ps.year = Some(year);
-    ps.uploaded.insert(
-        file.to_string(),
-        crate::sync::UploadedFile {
-            size,
-            uploaded_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0),
-        },
-    );
-    crate::sync::save_state(library_root, &state)
 }
 
 #[cfg(test)]

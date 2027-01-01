@@ -757,8 +757,8 @@ async fn get_server_tree(_dir: String) -> Result<Option<fc::ServerTree>, String>
                 return Ok(Some(t));
             }
         }
-        let state = fc::load_state(&expand_dir(&_dir));
-        Ok(state.server_tree)
+        // state.json er utfaset — db (eller None) er svaret
+        Ok(None)
     })
     .await
     .map_err(|e| format!("trdfeil: {e}"))?
@@ -1548,34 +1548,8 @@ async fn hent_opplasting_status(dir: String) -> Result<Vec<OpplastStatus>, Strin
                 });
             }
         }
-        // Fallback: state.json hvis katalogen er tom (gammel flyt, ingen migrering enn)
-        if ut.is_empty() {
-            let state = fc::load_state(&rot);
-            for (navn, ps) in &state.projects {
-                let year = ps.year;
-                let prosjekt_dir = rot
-                    .join(year.map(|y| y.to_string()).unwrap_or_default())
-                    .join(navn);
-                let mut total = 0usize;
-                for sub in ["raw", "bilde"] {
-                    if let Ok(rd) = std::fs::read_dir(prosjekt_dir.join(sub)) {
-                        total += rd
-                            .flatten()
-                            .filter(|e| {
-                                let n = e.file_name().to_string_lossy().to_lowercase();
-                                !n.starts_with('.') && !n.ends_with(".xmp") && !n.ends_with(".rrdata")
-                            })
-                            .count();
-                    }
-                }
-                ut.push(OpplastStatus {
-                    prosjekt: navn.clone(),
-                    year,
-                    total,
-                    opplastet: ps.uploaded.len(),
-                });
-            }
-        }
+        // state.json er utfaset — katalog-db er eneste kilde (migreringen
+        // i katalog.rs henter gamle innslag ved behov).
         ut.sort_by(|a, b| b.opplastet.cmp(&a.opplastet));
         Ok(ut)
     })

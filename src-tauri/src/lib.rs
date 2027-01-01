@@ -1145,6 +1145,24 @@ fn papirkurv_via_finder(sti: &Path) -> Result<(), String> {
 /// "Slett lokal kopi": hash-sjekk hver lokal fil mot serveren, og ved FULL
 /// match flyttes prosjektmappen til macOS papirkurven (Finder) — aldri rm.
 /// Ved mismatch/utilgjengelig server: ingenting slettes; rapport i loggfil.
+/// Frontend-feillogg: append til ~/.fuji-transfer/frontend.log —
+/// overlever krsj/omstart (addLog i JS er kun in-memory).
+#[tauri::command]
+fn logg_linje(tekst: String) {
+    let sti = innstillinger_sti()
+        .parent()
+        .map(|p| p.join("frontend.log"))
+        .unwrap_or_else(|| std::path::PathBuf::from("frontend.log"));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(sti) {
+        use std::io::Write as _;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{ts}] {tekst}");
+    }
+}
+
 #[tauri::command]
 async fn slett_forbered(
     dir: String,
@@ -1240,7 +1258,7 @@ fn slett_forbered_sync(
             let fil = skriv_slett_rapport(year, project, lokale.len(), &rapport, mismatch);
             Ok(serde_json::json!({
                 "ok": false, "antall": lokale.len(), "mismatch": mismatch,
-                "rapport": fil.unwrap_or_else(|e| e)
+                "rapport": fil.unwrap_or_else(|e| serde_json::Value::String(e))
             }))
         }
     }

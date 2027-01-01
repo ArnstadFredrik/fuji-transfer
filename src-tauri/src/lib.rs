@@ -942,12 +942,11 @@ async fn push_fil(
     let size = std::fs::metadata(&bilde)
         .map(|m| m.len())
         .map_err(|e| e.to_string())?;
-    let rot = expand_dir(&dir);
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         fc::push_single_file(&inject_url, year, &project, &bilde, &|_| {})
             .map_err(|e| e.to_string())?;
-        fc::mark_uploaded_file(&rot, year, &project, &file, size).map_err(|e| e.to_string())?;
-        // Katalogen: filen er opplastet, med innholds-hash
+        // Katalogen: filen er opplastet, med innholds-hash (markering i db,
+        // mark_uploaded_file er fjernet med state.json)
         let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
         fc::katalog::set_prosjekt(&db, year as i64, &project, true, None)?;
         let hash = fc::sha256_fil(&bilde).ok();
@@ -1270,7 +1269,7 @@ fn slett_forbered_sync(
 /// uendret — frontend kaller fullfor sekunder etterp).
 fn slett_fullfor_sync(
     prosjekt_sti: &Path,
-    library_root_for_state: &Path,
+    library_root: &Path,
     year: u32,
     project: &str,
 ) -> Result<serde_json::Value, String> {
@@ -1493,8 +1492,7 @@ struct OpplastStatus {
 async fn hent_opplasting_status(dir: String) -> Result<Vec<OpplastStatus>, String> {
     husk_biblioteksrot(&dir);
     tauri::async_runtime::spawn_blocking(move || {
-        let rot = expand_dir(&dir);
-        // KATALOG-DB ER KILDEN for opplastingsstatus (fil-rader med
+            // KATALOG-DB ER KILDEN for opplastingsstatus (fil-rader med
         // opplastet-flagg) — state.json i biblioteket er legacy og ryddes
         // ved sletting, s den kan vise foreldet status.
         let mut ut: Vec<OpplastStatus> = Vec::new();

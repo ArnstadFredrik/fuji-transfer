@@ -159,11 +159,11 @@
 							>
 								<span class="pname">
 									{rad.name}
-									{#if rad.lokal}
+									{#if rad.lokal && (rad.lokal.files ?? 0) > 0}
 										<span class="chip" data-slot="chip">Lokal</span>
 									{/if}
 								</span>
-								{#if rad.lokal}
+								{#if rad.lokal && (rad.lokal.files ?? 0) > 0}
 									<span class="pcount">{rad.lokal?.files ?? 0} filer · {fmtSize(rad.lokal?.bytes ?? 0)}</span>
 								{:else}
 									<span class="pcount">server-prosjekt</span>

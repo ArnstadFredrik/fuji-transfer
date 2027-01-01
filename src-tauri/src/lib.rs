@@ -1183,9 +1183,10 @@ async fn slett_fullfor(
     year: u32,
     project: String,
 ) -> Result<serde_json::Value, String> {
-    let prosjekt_sti = expand_dir(&dir).join(year.to_string()).join(&project);
+    let library_root = expand_dir(&dir);
+    let prosjekt_sti = library_root.join(year.to_string()).join(&project);
     tauri::async_runtime::spawn_blocking(move || {
-        slett_fullfor_sync(&prosjekt_sti, year, &project)
+        slett_fullfor_sync(&prosjekt_sti, &library_root, year, &project)
     })
     .await
     .map_err(|e| format!("trådfeil: {e}"))?
@@ -1267,7 +1268,12 @@ fn slett_forbered_sync(
 /// Fullfr slettingen FORUTSATT at slett_forbered nettopp ga FullMatch
 /// (hash-sjekken gjres i forbered-fasen; mellom de to fasene er filene
 /// uendret — frontend kaller fullfor sekunder etterp).
-fn slett_fullfor_sync(prosjekt_sti: &Path, year: u32, project: &str) -> Result<serde_json::Value, String> {
+fn slett_fullfor_sync(
+    prosjekt_sti: &Path,
+    library_root_for_state: &Path,
+    year: u32,
+    project: &str,
+) -> Result<serde_json::Value, String> {
     let antall = std::fs::read_dir(prosjekt_sti.join("raw"))
         .map(|rd| rd.count())
         .unwrap_or(0)
@@ -1488,32 +1494,87 @@ async fn hent_opplasting_status(dir: String) -> Result<Vec<OpplastStatus>, Strin
     husk_biblioteksrot(&dir);
     tauri::async_runtime::spawn_blocking(move || {
         let rot = expand_dir(&dir);
-        let state = fc::load_state(&rot);
-        let mut ut = Vec::new();
-        for (navn, ps) in &state.projects {
-            let year = ps.year;
-            let prosjekt_dir = rot
-                .join(year.map(|y| y.to_string()).unwrap_or_default())
-                .join(navn);
-            let mut total = 0usize;
-            for sub in ["raw", "bilde"] {
-                if let Ok(rd) = std::fs::read_dir(prosjekt_dir.join(sub)) {
-                    total += rd
-                        .flatten()
-                        .filter(|e| {
-                            let n = e.file_name().to_string_lossy().to_lowercase();
-                            // Sidecarer er ikke bilder — ikke i totalen
-                            !n.starts_with('.') && !n.ends_with(".xmp") && !n.ends_with(".rrdata")
-                        })
-                        .count();
+        // KATALOG-DB ER KILDEN for opplastingsstatus (fil-rader med
+        // opplastet-flagg) — state.json i biblioteket er legacy og ryddes
+        // ved sletting, s den kan vise foreldet status.
+        let mut ut: Vec<OpplastStatus> = Vec::new();
+        if let Ok(db) = fc::katalog::aapne(&fc::katalog::katalog_sti()) {
+            let mut stmt = db
+                .prepare(
+                    "SELECT p.ar, p.navn, p.lokal_sti,
+                            (SELECT COUNT(*) FROM fil f WHERE f.ar = p.ar AND f.navn = p.navn),
+                            (SELECT COUNT(*) FROM fil f WHERE f.ar = p.ar AND f.navn = p.navn
+                             AND f.opplastet = 1)
+                     FROM prosjekt p ORDER BY p.ar, p.navn",
+                )
+                .map_err(|e| e.to_string())?;
+            let rader: Vec<(i64, String, Option<String>, i64, i64)> = stmt
+                .query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })
+                .map(|r| r.filter_map(|x| x.ok()).collect())
+                .map_err(|e| e.to_string())?;
+            for (ar, navn, lokal_sti, db_total, db_opplastet) in rader {
+                // total = faktiske lokale filer (read_dir er oppdatert under
+                // import; db-radene fyller ut etter scan/push)
+                let prosjekt_dir = rot.join(ar.to_string()).join(&navn);
+                let mut lokal = 0usize;
+                for sub in ["raw", "bilde"] {
+                    if let Ok(rd) = std::fs::read_dir(prosjekt_dir.join(sub)) {
+                        lokal += rd
+                            .flatten()
+                            .filter(|e| {
+                                let n = e.file_name().to_string_lossy().to_lowercase();
+                                !n.starts_with('.') && !n.ends_with(".xmp") && !n.ends_with(".rrdata")
+                            })
+                            .count();
+                    }
                 }
+                let lokal_kopi = lokal_sti
+                    .as_deref()
+                    .map(|s| std::fs::metadata(s).map(|m| m.is_dir()).unwrap_or(false))
+                    .unwrap_or(false);
+                let total = if lokal_kopi { lokal.max(db_total as usize) } else { 0 };
+                let opplastet = if lokal_kopi { db_opplastet.max(0) as usize } else { 0 };
+                let year = lokal_sti
+                    .as_deref()
+                    .and_then(|s| s.rsplit('/').nth(1))
+                    .and_then(|s| s.parse().ok());
+                ut.push(OpplastStatus {
+                    prosjekt: navn.clone(),
+                    year,
+                    total,
+                    opplastet,
+                });
             }
-            ut.push(OpplastStatus {
-                prosjekt: navn.clone(),
-                year,
-                total,
-                opplastet: ps.uploaded.len(),
-            });
+        }
+        // Fallback: state.json hvis katalogen er tom (gammel flyt, ingen migrering enn)
+        if ut.is_empty() {
+            let state = fc::load_state(&rot);
+            for (navn, ps) in &state.projects {
+                let year = ps.year;
+                let prosjekt_dir = rot
+                    .join(year.map(|y| y.to_string()).unwrap_or_default())
+                    .join(navn);
+                let mut total = 0usize;
+                for sub in ["raw", "bilde"] {
+                    if let Ok(rd) = std::fs::read_dir(prosjekt_dir.join(sub)) {
+                        total += rd
+                            .flatten()
+                            .filter(|e| {
+                                let n = e.file_name().to_string_lossy().to_lowercase();
+                                !n.starts_with('.') && !n.ends_with(".xmp") && !n.ends_with(".rrdata")
+                            })
+                            .count();
+                    }
+                }
+                ut.push(OpplastStatus {
+                    prosjekt: navn.clone(),
+                    year,
+                    total,
+                    opplastet: ps.uploaded.len(),
+                });
+            }
         }
         ut.sort_by(|a, b| b.opplastet.cmp(&a.opplastet));
         Ok(ut)

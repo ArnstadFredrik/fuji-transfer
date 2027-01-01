@@ -1146,36 +1146,47 @@ fn papirkurv_via_finder(sti: &Path) -> Result<(), String> {
 /// match flyttes prosjektmappen til macOS papirkurven (Finder) — aldri rm.
 /// Ved mismatch/utilgjengelig server: ingenting slettes; rapport i loggfil.
 #[tauri::command]
-async fn slett_lokal_kopi(
+async fn slett_forbered(
     dir: String,
     year: u32,
     project: String,
 ) -> Result<serde_json::Value, String> {
-    let inject_url = les_innstillingsfil()
+    let prosjekt_sti = expand_dir(&dir).join(year.to_string()).join(&project);
+    tauri::async_runtime::spawn_blocking(move || {
+        slett_forbered_sync(&prosjekt_sti, &inject_url_fra_innstillinger(), year, &project)
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
+}
+
+#[tauri::command]
+async fn slett_fullfor(
+    dir: String,
+    year: u32,
+    project: String,
+) -> Result<serde_json::Value, String> {
+    let prosjekt_sti = expand_dir(&dir).join(year.to_string()).join(&project);
+    tauri::async_runtime::spawn_blocking(move || {
+        slett_fullfor_sync(&prosjekt_sti, year, &project)
+    })
+    .await
+    .map_err(|e| format!("trådfeil: {e}"))?
+}
+
+fn inject_url_fra_innstillinger() -> String {
+    les_innstillingsfil()
         .get("injectUrl")
         .and_then(|v| v.as_str())
         .unwrap_or("")
-        .to_string();
-    if inject_url.is_empty() {
-        return Err("Offline — sletting av lokal kopi krever en lagret server.".into());
-    }
-    let prosjekt_sti = expand_dir(&dir).join(year.to_string()).join(&project);
-    let year_i = year;
-    let project_c = project.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        slett_lokal_kopi_sync(&prosjekt_sti, &inject_url, year_i, &project_c)
-    })
-    .await
-    .map_err(|e| format!("tradfeil: {e}"))?
+        .to_string()
 }
 
-fn slett_lokal_kopi_sync(
+fn slett_forbered_sync(
     prosjekt_sti: &Path,
     inject_url: &str,
     year: u32,
     project: &str,
 ) -> Result<serde_json::Value, String> {
-
     // 1) Samle lokale bildefiler (raw/bilde, ikke sidecar)
     let mut lokale: Vec<(String, String, PathBuf)> = Vec::new();
     for sub in ["raw", "bilde"] {
@@ -1197,7 +1208,10 @@ fn slett_lokal_kopi_sync(
         }
     }
     if lokale.is_empty() {
-        return Err("Ingen lokale filer  slette (prosjektet mangler lokal kopi allerede?).".into());
+        return Ok(serde_json::json!({
+            "ok": false, "antall": 0, "mismatch": 1,
+            "rapport": "Ingen lokale filer  slette (prosjektet mangler lokal kopi allerede?)."
+        }));
     }
 
     // 2) Serverens hashes — serveren m svare, ellers avbrytes alt
@@ -1218,19 +1232,37 @@ fn slett_lokal_kopi_sync(
         .map(|(sub, file, hash)| (sub.clone(), file.clone(), hash.clone()))
         .collect();
     match fc::slett::vurder_sletting(&lokale_filer, &server_filer) {
-        fc::slett::SlettKonklusjon::FullMatch => {}
+        fc::slett::SlettKonklusjon::FullMatch => Ok(serde_json::json!({
+            "ok": true, "antall": lokale.len(), "mismatch": 0
+        })),
         fc::slett::SlettKonklusjon::Avbrutt(rapport, mismatch) => {
-            eprintln!("slett: {} avvik", mismatch);
-            return skriv_slett_rapport(year, project, lokale.len(), &rapport, mismatch);
+            eprintln!("slett-forbered: {} avvik", mismatch);
+            let fil = skriv_slett_rapport(year, project, lokale.len(), &rapport, mismatch);
+            Ok(serde_json::json!({
+                "ok": false, "antall": lokale.len(), "mismatch": mismatch,
+                "rapport": fil.unwrap_or_else(|e| e)
+            }))
         }
     }
+}
 
-    // (mismatch-tilfellet returneres rett fra vurder_sletting over)
+/// Fullfr slettingen FORUTSATT at slett_forbered nettopp ga FullMatch
+/// (hash-sjekken gjres i forbered-fasen; mellom de to fasene er filene
+/// uendret — frontend kaller fullfor sekunder etterp).
+fn slett_fullfor_sync(prosjekt_sti: &Path, year: u32, project: &str) -> Result<serde_json::Value, String> {
+    let antall = std::fs::read_dir(prosjekt_sti.join("raw"))
+        .map(|rd| rd.count())
+        .unwrap_or(0)
+        + std::fs::read_dir(prosjekt_sti.join("bilde"))
+            .map(|rd| rd.count())
+            .unwrap_or(0);
+    if antall == 0 {
+        return Err("Prosjektmappen mangler allerede — oppdater prosjektlisten.".into());
+    }
 
-    // 5) Full match: prosjektmappen til papirkurven via Finder
     papirkurv_via_finder(prosjekt_sti)?;
 
-    // 6) Katalogen: lokal kopi borte (server-kopien bestar)
+    // Katalogen: lokal kopi borte (server-kopien bestar)
     let db = fc::katalog::aapne(&fc::katalog::katalog_sti()).map_err(|e| e.to_string())?;
     db.execute(
         "UPDATE prosjekt SET lokal_sti = NULL WHERE ar = ?1 AND navn = ?2",
@@ -1238,26 +1270,10 @@ fn slett_lokal_kopi_sync(
     )
     .map_err(|e| e.to_string())?;
 
-    Ok(serde_json::json!({"slettet": true, "antall": lokale.len()}))
+    Ok(serde_json::json!({"slettet": true, "antall": antall}))
 }
 
-/// Frontend-feillogg: append til ~/.fuji-transfer/frontend.log —
-/// overlever krsj/omstart (addLog i JS er kun in-memory).
-#[tauri::command]
-fn logg_linje(tekst: String) {
-    let sti = innstillinger_sti()
-        .parent()
-        .map(|p| p.join("frontend.log"))
-        .unwrap_or_else(|| std::path::PathBuf::from("frontend.log"));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(sti) {
-        use std::io::Write as _;
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let _ = writeln!(f, "[{ts}] {tekst}");
-    }
-}
+/// Vis en fil/logg i Finder (for "pne logg"-knappen i toasts).
 
 /// Vis en fil/logg i Finder (for "pne logg"-knappen i toasts).
 #[tauri::command]
@@ -1858,7 +1874,8 @@ pub fn run() {
             bilde_hash,
             vis_hovedvindu,
             katalog_status,
-            slett_lokal_kopi,
+            slett_forbered,
+            slett_fullfor,
             logg_linje,
             apne_i_finder,
             server_roter,

@@ -81,10 +81,12 @@
 	// Chip-tilstand for lokale prosjekter: 'server' | 'opplastet' | 'delvis' | 'lokal'
 	type ChipTilstand = 'server' | 'opplastet' | 'delvis' | 'lokal';
 	function chipTilstand(rad: Rad): ChipTilstand {
-		if (rad.onServer) return 'server';
-		const f = rad.lokal?.files ?? 0;
-		const u = rad.lokal?.uploaded ?? 0;
-		if (f > 0 && u >= f) return 'opplastet';
+		// Lokal kopi har forrang: on_server-flagget i db max-beholdes selv
+		// nr lokal kopi gjenopprettes (Put Back), s lokal tilstand styrer.
+		if (!rad.lokal || (rad.lokal.files ?? 0) === 0) return 'server';
+		const f = rad.lokal.files ?? 0;
+		const u = rad.lokal.uploaded ?? 0;
+		if (u >= f) return 'opplastet';
 		if (u > 0) return 'delvis';
 		return 'lokal';
 	}
@@ -157,7 +159,7 @@
 							>
 								<span class="pname">
 									{rad.name}
-									{#if rad.lokal && !rad.onServer}
+									{#if rad.lokal}
 										<span class="chip" data-slot="chip">Lokal</span>
 									{/if}
 								</span>

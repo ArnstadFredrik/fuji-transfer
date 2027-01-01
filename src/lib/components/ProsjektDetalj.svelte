@@ -118,6 +118,9 @@
 
 	/** Slett-lokal-kopi-flyten (fase 3): modal + rapport. */
 	let slettApen = $state(false);
+	/** Overgangsmodus under sletting: grid-et viser server-bilder mens
+	 * filene flyttes til papirkurven — lokal-grenen er deaktivert. */
+	let slettOvergang = $state(false);
 	let sletter = $state(false);
 	let slettRapport = $state('');
 
@@ -126,28 +129,65 @@
 		sletter = true;
 		slettRapport = '';
 		try {
-			const r = await invoke<{ slettet: boolean; rapport?: string; mismatch?: number; antall?: number }>(
-				'slett_lokal_kopi',
+			// FASE 1 — hash-sjekk mot serveren (ingen endring enn)
+			const f = await invoke<{ ok: boolean; antall?: number; mismatch?: number; rapport?: string }>(
+				'slett_forbered',
 				{ dir: app.dir, year: app.detalj.year, project: app.detalj.name }
 			);
-			if (r.slettet) {
-				addLog(`Lokal kopi slettet (${r.antall ?? 0} filer) — prosjektet vises fra serveren.`);
+			if (!f.ok) {
+				slettRapport = f.rapport ?? '';
 				slettApen = false;
-				// Prosjektlisten: lokal kopi er borte — raden er n server-only
-				try {
-					app.projects = await invoke('list_projects', { dir: app.dir });
-				} catch {
-					// 60 s-refreshen tar det uansett
-				}
-				if (app.detalj) app.detalj = { ...app.detalj, onServer: true };
-				await hentBilder();
-			} else {
-				slettRapport = r.rapport ?? '';
-				slettApen = false;
-				addLog(`Sletting avbrutt: ${r.mismatch ?? '?'} mismatch — rapport i logg.`);
+				addLog(`Sletting avbrutt: ${f.mismatch ?? '?'} mismatch — rapport i logg.`);
+				return;
 			}
+
+			// OVERGANG — server-bildene inn og lokale ut FR filene forsvinner:
+			// grid-et viser 'behandler'-tilstanden med previews fra serveren.
+			slettOvergang = true;
+			bilderKilde = 'server';
+			const liste = await invoke<Bilde[]>('hent_server_bilder', {
+				injectUrl: app.injectUrl,
+				year: app.detalj.year,
+				project: app.detalj.name
+			});
+			bilder = liste.map((b) => ({
+				file: b.file,
+				subfolder: b.subfolder,
+				raw: b.raw,
+				rating: b.rating,
+				flag: b.flag,
+				tags: b.tags,
+				rotasjon: b.rotasjon ?? 0,
+				src: serverPreviewUrl(b),
+				duplikatAv: b.duplikatAv ?? null,
+				kilde: 'server' as const,
+				opplastet: true,
+				meta_endret_ms: b.meta_endret_ms ?? 0
+			}));
+			addLog('Behandler: flytter lokal kopi til papirkurven …');
+
+			// FASE 2 — papirkurv + db (hash-sjekken er nettopp gjennomfrt)
+			const r = await invoke<{ slettet: boolean; antall?: number }>(
+				'slett_fullfor',
+				{ dir: app.dir, year: app.detalj.year, project: app.detalj.name }
+			);
+			addLog(`Lokal kopi slettet (${r.antall ?? 0} filer) — prosjektet vises fra serveren.`);
+			slettApen = false;
+			slettOvergang = false;
+			if (app.detalj) app.detalj = { ...app.detalj, onServer: true };
+			try {
+				app.projects = await invoke('list_projects', { dir: app.dir });
+			} catch {
+				// 60 s-refreshen tar det uansett
+			}
+			await hentBilder();
 		} catch (e) {
+			// Feil under sletting: filene kan fortsatt ligge lokalt —
+			// back til lokal visning slik at brukeren ser tilstanden.
+			slettOvergang = false;
+			slettApen = false;
 			addLog(`Sletting feilet: ${e}`);
+			await hentBilder();
 		} finally {
 			sletter = false;
 		}
@@ -354,7 +394,12 @@
 		feiltekst = '';
 		bilder = [];
 		viewerApen = false;
-			loggPersist(`hentBilder: harLokalKopi=${harLokalKopi} onServer=${app.detalj?.onServer} online=${erOnline()} url=${app.injectUrl} projekter=${app.projects.length}`);
+			loggPersist(`hentBilder: harLokalKopi=${harLokalKopi} overgang=${slettOvergang} onServer=${app.detalj?.onServer} online=${erOnline()} url=${app.injectUrl} projekter=${app.projects.length}`);
+			if (slettOvergang) {
+				// Under sletting: server-bilder er allerede hentet — ikke ror
+				laster = false;
+				return;
+			}
 			try {
 				if (harLokalKopi) {
 				// LOKAL FØRST: bildene ligger på disken — lokale previews er
